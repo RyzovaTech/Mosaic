@@ -1,5 +1,7 @@
 //! UI-independent workspace state. No creative engine is loaded by this crate.
 
+pub mod adapter;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Workspace {
     Photo, Vector, Film, Effects, Light, Design, Pdf,
