@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-case "${1:-}" in photocraft|filmcraft) engine="$1";; *) exit 2;; esac
+case "${1:-}" in photocraft|filmcraft|vectorcraft|effectcraft|lightcraft|designcraft|pdfcraft) engine="$1";; *) exit 2;; esac
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="$(realpath "$2")"
 test -d "$out"
@@ -25,14 +25,17 @@ cleanup() {
 trap cleanup EXIT
 mkdir "$contract"
 # Reuse the exact verified native adapter implementation, not a second copy.
-python3 - "$root/adapters/$engine/proof.rs" "$root/adapters/worker-entry.rs" "$entry" "$engine" <<'PY'
+source="$root/adapters/$engine/native.rs"
+if [[ "$engine" == photocraft || "$engine" == filmcraft ]]; then source="$root/adapters/$engine/proof.rs"; fi
+python3 - "$source" "$root/adapters/worker-entry.rs" "$entry" "$engine" <<'PY'
 import pathlib,sys
 proof,entry,out,engine=sys.argv[1:]
 src=pathlib.Path(proof).read_text()
 prefix,marker,_=src.partition("\n#[test]")
-if not marker: raise SystemExit("missing proof boundary")
-kind={"photocraft":"PhotoAdapter","filmcraft":"FilmAdapter"}[engine]
-pathlib.Path(out).write_text(prefix+"\n"+pathlib.Path(entry).read_text().replace("ENGINE_ADAPTER",kind))
+if engine in ("photocraft","filmcraft") and not marker: raise SystemExit("missing proof boundary")
+kind={"photocraft":"PhotoAdapter","filmcraft":"FilmAdapter","vectorcraft":"VectorAdapter","effectcraft":"EffectsAdapter","lightcraft":"LightAdapter","designcraft":"DesignAdapter","pdfcraft":"PdfAdapter"}[engine]
+hook = """if std::env::args().nth(1).as_deref()==Some("--seed-test-catalog") { let path=std::env::args_os().nth(2).expect("fixture path"); seed_test_catalog(std::path::Path::new(&path)).expect("seed catalog"); return; }""" if engine=="lightcraft" else ""
+pathlib.Path(out).write_text(prefix+"\n"+pathlib.Path(entry).read_text().replace("ENGINE_ADAPTER",kind).replace("WORKER_FIXTURE_HOOK",hook))
 PY
 cp "$root/crates/mosaic-core/src/adapter.rs" "$contract/mod.rs"
 cp "$root/crates/mosaic-core/src/bridge/mod.rs" "$contract/bridge.rs"
@@ -49,6 +52,7 @@ if [[ -f craft-i18n.rev ]]; then
 fi
 cargo +1.100.0 build --locked -p "$engine-engine" --example mosaic_runtime_worker
 install -m 700 "$CARGO_TARGET_DIR/debug/examples/mosaic_runtime_worker" "$out/$engine-worker"
+if [[ "$engine" == lightcraft ]]; then "$out/$engine-worker" --seed-test-catalog "$out/light-fixture"; fi
 cleanup
 trap - EXIT
 git -C "$root" diff --exit-code -- "apps/$engine"
