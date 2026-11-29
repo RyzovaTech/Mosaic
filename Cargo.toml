@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/mosaic-core", "apps/mosaic"]
+exclude = ["apps/photocraft", "apps/vectorcraft", "apps/filmcraft", "apps/effectcraft", "apps/lightcraft", "apps/designcraft", "apps/pdfcraft"]
 
 [workspace.package]
 version = "0.1.0"

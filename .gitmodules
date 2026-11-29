@@ -1,0 +1,27 @@
+[submodule "apps/photocraft"]
+	path = apps/photocraft
+	url = https://github.com/storytold/photocraft.git
+
+[submodule "apps/vectorcraft"]
+	path = apps/vectorcraft
+	url = https://github.com/storytold/vectorcraft.git
+
+[submodule "apps/filmcraft"]
+	path = apps/filmcraft
+	url = https://github.com/storytold/filmcraft.git
+
+[submodule "apps/effectcraft"]
+	path = apps/effectcraft
+	url = https://github.com/storytold/effectcraft.git
+
+[submodule "apps/lightcraft"]
+	path = apps/lightcraft
+	url = https://github.com/storytold/lightcraft.git
+
+[submodule "apps/designcraft"]
+	path = apps/designcraft
+	url = https://github.com/storytold/designcraft.git
+
+[submodule "apps/pdfcraft"]
+	path = apps/pdfcraft
+	url = https://github.com/storytold/pdfcraft.git
