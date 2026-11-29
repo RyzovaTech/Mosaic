@@ -4,12 +4,26 @@ permissions:
   contents: read
 jobs:
   verify:
+    name: Shell Rust ${{ matrix.rust }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: ['1.88.0', '1.100.0']
+    env:
+      RUST_VERSION: ${{ matrix.rust }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+        with:
+          persist-credentials: false
+      - name: Install pinned compiler
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal
       - name: Native build prerequisites
         run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libegl1-mesa-dev
-      - run: cargo test --workspace
-      - run: cargo check --workspace --all-targets
-      - run: cargo build --workspace
+      - name: Verify locked shell workspace
+        run: |
+          test -f Cargo.lock
+          cargo +"$RUST_VERSION" test --locked --workspace
+          cargo +"$RUST_VERSION" check --locked --workspace --all-targets
+          cargo +"$RUST_VERSION" build --locked --workspace
+          git diff --exit-code -- Cargo.lock
