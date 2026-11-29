@@ -2,7 +2,10 @@
 use mosaic_core::{adapter::{ClosePolicy,EngineKind,Capability},bridge::{Document,Fault,FilePurpose,Operation,Payload},runtime::{Worker,RuntimeError}};
 use std::{path::{Path,PathBuf},time::Duration};
 fn doc(p:Payload)->Document{match p{Payload::Document(d)=>d,_=>panic!("document")}}
-fn call(w:&mut Worker,op:Operation)->Payload{w.request(op).unwrap().result.unwrap()}
+fn call(w:&mut Worker,op:Operation)->Payload{
+    let pid=w.pid();let detail=format!("{op:?}");
+    w.request(op).unwrap_or_else(|e|panic!("worker {pid}, {detail}: transport {e:?}")).result.unwrap_or_else(|e|panic!("worker {pid}, {detail}: bridge {e:?}"))
+}
 fn cmd(w:&mut Worker,d:Document,id:&str,params:&str)->String{
     match call(w,Operation::Command{document:d,id:id.into(),params:params.into()}){Payload::Command(s)=>s,_=>panic!("command")}
 }
@@ -40,7 +43,13 @@ fn main(){
     cmd(&mut workers[4],documents[4],"photo.rate",r#"{"rating":4}"#);
     assert_eq!(cmd(&mut workers[4],documents[4],"catalog.inspectRating","{}"),"{\"rating\":4}");
     cmd(&mut workers[5],documents[5],"frame.create",r#"{"rect":[0,0,100,100],"content":"text","text":"Seven engines","caret":false}"#);
-    cmd(&mut workers[6],documents[6],"page.rotate",r#"{"degrees":90}"#);
+    // PDF adapter has a deliberately closed command grammar; reject malformed,
+    // duplicate or extra fields rather than treating them as valid rotation.
+    for bad in [r#"{"degrees":9 0}"#,r#"{"de grees":90}"#,r#"{"degrees":90,"degrees":90}"#,r#"{"degrees":90,"extra":0}"#,r#"{"degrees":90.0}"#,r#"{"degrees":180}"#,r#"{"degrees":90} trailing"#]{
+        assert!(matches!(workers[6].request(Operation::Command{document:documents[6],id:"page.rotate".into(),params:bad.into()}).unwrap().result,Err(Fault::InvalidInput)));
+    }
+    assert!(cmd(&mut workers[6],documents[6],"page.inspect"," { \n } ").contains("\"rotation\":0"));
+    cmd(&mut workers[6],documents[6],"page.rotate",r#" { "degrees" : 90 } "#);
     assert!(cmd(&mut workers[6],documents[6],"page.inspect","{}").contains("\"rotation\":90"));
     let mut previews=Vec::new();
     for i in 0..7{

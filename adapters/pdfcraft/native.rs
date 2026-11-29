@@ -1,8 +1,18 @@
 mod adapter_contract;
 use adapter_contract::*;
 use pdfcraft_engine::{Session,DocId,Edit};
-use serde_json::{Value,json};
 use std::{io::Write,path::Path,sync::Arc};
+// This worker exposes two fixed, typed PDF commands. Recognize only their
+// documented JSON token sequences; do not add dependencies to the native crate.
+// JSON whitespace is allowed between tokens, never inside a token.
+fn matches_params(mut input:&str,tokens:&[&str])->bool {
+    fn ws(s:&str)->&str { s.trim_start_matches([' ', '\t', '\r', '\n']) }
+    for token in tokens {
+        let Some(rest)=ws(input).strip_prefix(*token) else {return false;};
+        input=rest;
+    }
+    ws(input).is_empty()
+}
 struct PdfAdapter{slot:Slot,native:Session,id:Option<DocId>}
 impl PdfAdapter{
     fn session()->Session{let mut s=Session::new();s.set_javascript(false);s}
@@ -42,19 +52,17 @@ impl EngineAdapter for PdfAdapter{
     fn dirty(&self,d:DocumentToken)->Result<bool>{Ok(self.native.get(self.native_id(d)?).ok_or(AdapterError::MissingDocument)?.dirty)}
     fn execute(&mut self,d:DocumentToken,cmd:&str,params:&str)->Result<String>{
         let id=self.native_id(d)?;check_command(cmd,params,self.commands())?;
-        let p:Value=serde_json::from_str(params).map_err(native_error)?;
-        if !p.is_object(){return Err(AdapterError::InvalidInput);}
         match cmd{
             "page.rotate"=>{
-                if p!=json!({"degrees":90}){return Err(AdapterError::InvalidInput);}
+                if !matches_params(params,&["{","\"degrees\"",":","90","}"]){return Err(AdapterError::InvalidInput);}
                 self.native.apply(id,Edit::RotatePages{pages:vec![0],degrees:90}).map_err(native_error)?;
                 Ok("{}".into())
             }
             "page.inspect"=>{
-                if p!=json!({}){return Err(AdapterError::InvalidInput);}
+                if !matches_params(params,&["{","}"]){return Err(AdapterError::InvalidInput);}
                 let state=self.native.get(id).ok_or(AdapterError::MissingDocument)?;
                 let page=state.info.pages.first().ok_or(AdapterError::Unsupported)?;
-                Ok(json!({"pages":state.info.pages.len(),"rotation":page.rotation}).to_string())
+                Ok(format!("{{\"pages\":{},\"rotation\":{}}}",state.info.pages.len(),page.rotation))
             }
             _=>Err(AdapterError::Unsupported),
         }

@@ -21,3 +21,7 @@ A–E initial native code committed, F independent worker harness extended, G–
 ## Initial CI correction
 
 Run 46260786239 stopped at VectorCraft with Rust E0599: the pinned `vectorcraft_format::base64_decode` returns `Option<Vec<u8>>`, not `Result`. Map `None` to the adapter's typed InvalidInput via `ok_or`. Photo built before the failure; later five workers were not reached. Keep the same integration acceptance test, but collect independent build outcomes for all seven before failing the job if any build fails. No test or capability is bypassed. The new head still requires CI verification.
+
+## Second CI correction
+
+Run 46265035062 independently built Photo, Vector, Film, Effects, Light and Design successfully. Only the PDF worker example failed with E0432/E0433 because its pinned engine crate has no direct serde_json dependency. Keep the original manifest and lockfile intact. The adapter exposes only a fixed first-page 90-degree rotation and inspection; recognize their exact JSON token sequences with JSON whitespace between tokens and emit numeric-only JSON inspection output. This is deliberately not a general JSON parser: alternate numeric syntax, escaped keys, unknown or duplicate keys and trailing data are refused. The seven-worker test now checks those rejections and valid whitespace before editing. Improve transport/Bridge failure diagnostics without removing any assertions. All-seven runtime smoke was not reached in the failed run and remains pending.
