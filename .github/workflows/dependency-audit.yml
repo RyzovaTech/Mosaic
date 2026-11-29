@@ -14,6 +14,14 @@ jobs:
           persist-credentials: false
       - name: Verify static lock inventory and Git manifest evidence
         run: python3 scripts/audit_engine_dependencies.py
+      - name: Generate full static review inventory
+        run: python3 scripts/audit_static_review.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: static-review-evidence
+          path: audit-output/static-review.json
+          if-no-files-found: error
+          retention-days: 14
   license-metadata:
     needs: inventory
     name: License metadata (${{ matrix.engine }})
