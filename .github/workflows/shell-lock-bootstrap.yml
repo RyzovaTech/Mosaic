@@ -1,0 +1,43 @@
+name: Mosaic shell lock bootstrap
+on:
+  push:
+    branches: [phase-2b3/reproducible-shell-build]
+    paths: ['.github/workflows/shell-lock-bootstrap.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install verified baseline compiler
+        run: rustup toolchain install 1.100.0 --profile minimal
+      - name: Generate shell lock and validate metadata
+        run: |
+          set -euo pipefail
+          cargo +1.100.0 generate-lockfile
+          cargo +1.100.0 metadata --locked --format-version 1 > "$RUNNER_TEMP/shell-metadata.json"
+          python3 - <<'PY'
+          import json, hashlib
+          from pathlib import Path
+          path = Path("Cargo.lock")
+          data = path.read_bytes()
+          print("LOCK_SHA256", hashlib.sha256(data).hexdigest())
+          print("LOCK_LENGTH", len(data))
+          print("LOCK_BEGIN")
+          for line in data.decode("utf-8").splitlines():
+              print("LOCKFILE|" + line)
+          print("LOCK_END")
+          m = json.loads(Path(__import__("os").environ["RUNNER_TEMP"], "shell-metadata.json").read_text())
+          print("PACKAGE_RUST_VERSIONS", json.dumps(sorted({(p["name"], p["version"], p.get("rust_version") or "") for p in m["packages"] if p.get("rust_version") and tuple(map(int, p["rust_version"].split(".")[:2])) > (1, 85)})))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mosaic-shell-lock
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 14
