@@ -1,0 +1,34 @@
+name: Native adapter proofs
+on:
+  push:
+    branches: [phase-2b5/engine-adapter-contract]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: Adapter proof (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [photocraft, filmcraft]
+    env:
+      ENGINE: ${{ matrix.engine }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_NET_RETRY: '3'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev libgl1-mesa-dev libegl1-mesa-dev libgtk-3-dev libasound2-dev libdbus-1-dev libvulkan1 mesa-vulkan-drivers qpdf poppler-utils clang cmake ffmpeg fonts-dejavu-core
+      - run: rustup toolchain install 1.100.0 --profile minimal
+      - name: Run isolated native adapter proof
+        run: bash scripts/adapter-proof.sh "$ENGINE"
