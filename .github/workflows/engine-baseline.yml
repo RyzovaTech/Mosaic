@@ -1,11 +1,7 @@
 name: Craft independent engine baseline
 on:
-  pull_request:
-    paths:
-      - 'apps/**'
-      - 'scripts/engine-baseline.sh'
-      - '.github/workflows/engine-baseline.yml'
-      - 'docs/upstream-pins.json'
+  push:
+    branches: [phase-2b1/independent-engine-builds]
   workflow_dispatch:
 permissions:
   contents: read
