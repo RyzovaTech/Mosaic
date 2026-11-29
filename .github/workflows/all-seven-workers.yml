@@ -28,10 +28,25 @@ jobs:
           scratch="$(mktemp -d "$RUNNER_TEMP/mosaic-seven.XXXXXX")"
           trap 'rm -rf -- "$scratch"' EXIT
           chmod 700 "$scratch"
+          failed=()
           for engine in photocraft vectorcraft filmcraft effectcraft lightcraft designcraft pdfcraft; do
             echo "BUILD_NATIVE_WORKER $engine"
+            set +e
             bash scripts/build-native-worker.sh "$engine" "$scratch"
+            status=$?
+            set -e
+            if [[ "$status" != 0 ]]; then
+              failed+=("$engine")
+              echo "::error::Native worker build failed: $engine (exit $status)"
+            else
+              echo "BUILD_NATIVE_WORKER_PASS $engine"
+            fi
           done
+          git diff --exit-code -- apps Cargo.lock
+          if (( ${#failed[@]} > 0 )); then
+            printf "Failed native workers: %s\n" "${failed[*]}"
+            exit 1
+          fi
           cargo +1.100.0 test --locked -p mosaic-core
           cargo +1.100.0 run --locked -p mosaic-core --example seven_workers -- "$scratch"
           git diff --exit-code -- apps Cargo.lock

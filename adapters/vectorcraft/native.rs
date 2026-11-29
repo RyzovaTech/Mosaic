@@ -42,7 +42,7 @@ impl EngineAdapter for VectorAdapter {
         let r=s.execute("document.serialize",&json!({"format":"png","scale":0.25})).map_err(native_error)?;
         let text=r["dataBase64"].as_str().ok_or(AdapterError::InvalidInput)?;
         if text.len()>MAX_PREVIEW_BYTES*4/3+4{return Err(AdapterError::PreviewLimit);}
-        let bytes=vectorcraft_format::base64_decode(text).map_err(native_error)?;
+        let bytes=vectorcraft_format::base64_decode(text).ok_or(AdapterError::InvalidInput)?;
         if bytes.len()<24||&bytes[12..16]!=b"IHDR"{return Err(AdapterError::InvalidInput);}
         let width=u32::from_be_bytes(bytes[16..20].try_into().map_err(|_|AdapterError::InvalidInput)?);
         let height=u32::from_be_bytes(bytes[20..24].try_into().map_err(|_|AdapterError::InvalidInput)?);

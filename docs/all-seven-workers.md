@@ -17,3 +17,7 @@ Worker build harness uses the existing independent locked workspaces, stages onl
 
 ## A–I status
 A–E initial native code committed, F independent worker harness extended, G–I CI verification pending. Native API compile or runtime failures must be fixed from actual CI logs; do not suppress failing checks or enable fake capabilities. Remaining Light functionality, GUI scheduling/embedding, full resource and process-tree isolation, durable project IDs, recovery of unsaved state, licensing/branding and Windows/macOS remain separate unresolved gates.
+
+## Initial CI correction
+
+Run 46260786239 stopped at VectorCraft with Rust E0599: the pinned `vectorcraft_format::base64_decode` returns `Option<Vec<u8>>`, not `Result`. Map `None` to the adapter's typed InvalidInput via `ok_or`. Photo built before the failure; later five workers were not reached. Keep the same integration acceptance test, but collect independent build outcomes for all seven before failing the job if any build fails. No test or capability is bypassed. The new head still requires CI verification.
