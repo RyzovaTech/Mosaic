@@ -1,6 +1,7 @@
 //! UI-independent workspace state. No creative engine is loaded by this crate.
 
 pub mod adapter;
+pub mod bridge;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Workspace {

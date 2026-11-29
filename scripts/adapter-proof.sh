@@ -12,7 +12,7 @@ testfile="crates/engine/tests/mosaic_adapter_proof.rs"
 contract="crates/engine/tests/adapter_contract/mod.rs"
 test ! -e "$testfile" && test ! -e "$(dirname "$contract")"
 cleanup() {
-  rm -f -- "$testfile" "$contract"
+  rm -f -- "$testfile" "$contract" "$(dirname "$contract")/bridge.rs" "$(dirname "$contract")/wire.rs"
   rmdir -- "$(dirname "$contract")"
   if [[ -n "$i18n" ]]; then rm -rf -- "$i18n"; fi
 }
@@ -20,6 +20,8 @@ mkdir "$(dirname "$contract")"
 trap cleanup EXIT
 cp "$root/adapters/$engine/proof.rs" "$testfile"
 cp "$root/crates/mosaic-core/src/adapter.rs" "$contract"
+cp "$root/crates/mosaic-core/src/bridge/mod.rs" "$(dirname "$contract")/bridge.rs"
+cp "$root/crates/mosaic-core/src/bridge/wire.rs" "$(dirname "$contract")/wire.rs"
 if [[ -f craft-i18n.rev ]]; then
   rev="$(tr -d '[:space:]' < craft-i18n.rev)"
   [[ "$rev" =~ ^[0-9a-f]{40}$ ]]

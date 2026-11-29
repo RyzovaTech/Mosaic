@@ -91,3 +91,43 @@ fn native_photo_adapter_roundtrip() {
     assert!(a.native.active().unwrap().doc.walk().iter().any(|(_,_,l)|l.name=="Mosaic layer"));
     a.close(next,ClosePolicy::RefuseDirty).unwrap();
 }
+
+#[path = "adapter_contract/bridge.rs"]
+mod bridge;
+use adapter_contract as adapter;
+
+#[test]
+fn native_bridge_wire_roundtrip(){
+    use bridge::{Bridge,Operation,Payload,Fault,FilePurpose,Request,VERSION,wire};
+    let mut b=Bridge::new().unwrap();
+    let engine=EngineKind::Photo;
+    b.attach(Box::new(PhotoAdapter::new().unwrap())).unwrap();
+    let mut id=0;
+    let mut send=|b:&mut Bridge,operation:Operation|{
+        id+=1;
+        let req=Request{version:VERSION,session:b.session(),id,engine,operation};
+        let reply=wire::decode_reply(&wire::exchange(b,&wire::encode_request(&req).unwrap()).unwrap()).unwrap();
+        assert_eq!(reply.id,id);assert_eq!(reply.session,b.session());reply.result
+    };
+    assert!(matches!(send(&mut b,Operation::Discover),Ok(Payload::Discovery{..})));
+    let d=match send(&mut b,Operation::Create{title:"Mosaic bridge".into()}).unwrap(){Payload::Document(d)=>d,_=>panic!("document")};
+    send(&mut b,Operation::Command{document:d,id:"layer.new.layer".into(),params:r##"{"name":"Bridge layer"}"##.into()}).unwrap();
+    send(&mut b,Operation::Command{document:d,id:"edit.fill".into(),params:r##"{"color":"#336699"}"##.into()}).unwrap();
+    assert!(matches!(send(&mut b,Operation::Dirty{document:d}),Ok(Payload::Dirty(true))));
+    assert!(matches!(send(&mut b,Operation::Close{document:d,policy:ClosePolicy::RefuseDirty}),Err(Fault::DirtyDocument)));
+    let preview=match send(&mut b,Operation::Preview{document:d}).unwrap(){Payload::Preview(p)=>p,_=>panic!("preview")};
+    let dir=tempfile::tempdir().unwrap();let path=dir.path().join("bridge.pcraft");
+    let grant=b.grant(engine,FilePurpose::SaveNew,path.clone()).unwrap();
+    send(&mut b,Operation::SaveNew{document:d,grant}).unwrap();
+    assert!(matches!(send(&mut b,Operation::SaveNew{document:d,grant}),Err(Fault::InvalidGrant)));
+    send(&mut b,Operation::Close{document:d,policy:ClosePolicy::RefuseDirty}).unwrap();
+    let grant=b.grant(engine,FilePurpose::Open,path).unwrap();
+    let n=match send(&mut b,Operation::Open{grant}).unwrap(){Payload::Document(d)=>d,_=>panic!("document")};
+    assert_ne!(d,n);
+    assert!(matches!(send(&mut b,Operation::Preview{document:d}),Err(Fault::StaleDocument)));
+    let reopened=match send(&mut b,Operation::Preview{document:n}).unwrap(){Payload::Preview(p)=>p,_=>panic!("preview")};
+    assert_eq!((preview.width,preview.height,preview.encoding),(reopened.width,reopened.height,reopened.encoding));
+    assert_eq!(photocraft_codecs::decode(&preview.bytes).unwrap().data(),photocraft_codecs::decode(&reopened.bytes).unwrap().data());
+    send(&mut b,Operation::Close{document:n,policy:ClosePolicy::RefuseDirty}).unwrap();
+    b.detach(engine).unwrap();
+}
