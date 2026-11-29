@@ -54,7 +54,7 @@ def main():
         "all_features_not_in_lock": sorted(set(expanded) - locked),
         "license_expressions_all_features": license_summary(expanded),
         "offline_matches": True,
-        "lock_provenance": "generated in this job; not committed" if args.engine == "mosaic-shell" else "original committed lock",
+        "lock_provenance": "committed Mosaic shell lock" if args.engine == "mosaic-shell" else "original committed lock",
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

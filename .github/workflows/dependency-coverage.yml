@@ -29,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$ENGINE" == mosaic-shell ]]; then
-            cargo +1.100.0 generate-lockfile
+            test -f Cargo.lock
           else
             cd "apps/$ENGINE"
           fi
