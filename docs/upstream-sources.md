@@ -1,35 +1,23 @@
-# Phase 2A — independent source environments
+# Phase 2A.1 — full source independence
 
-Mosaic owns the shell, tabs, future bridge, asset routing and Live Linking. The seven original Craft projects remain independent source trees. This is a source-composition milestone, not an engine build or runtime integration.
+The original Phase 2A gitlinks are replaced by ordinary Git directory trees. The import uses pinned upstream Git objects, including binary blobs, not file-by-file reconstruction. No upstream code is executed during import. Each engine remains excluded from the root Cargo workspace.
 
-## Pinned sources
+## Exact provenance
 
-| Path | Upstream | Git commit |
+| Path | Upstream commit | Upstream tree |
 | --- | --- | --- |
-| `apps/photocraft` | [storytold/photocraft](https://github.com/storytold/photocraft) | `7199576a936087c52b0febe1b884885e163462e9` |
-| `apps/vectorcraft` | [storytold/vectorcraft](https://github.com/storytold/vectorcraft) | `c6e0514cbe0f8494d6fdf71024718f78a0b2d9ba` |
-| `apps/filmcraft` | [storytold/filmcraft](https://github.com/storytold/filmcraft) | `8df7ab5ee6212abc56ac80dff235e3b6443cbd57` |
-| `apps/effectcraft` | [storytold/effectcraft](https://github.com/storytold/effectcraft) | `98ea1248ceee0f15dcfedfe10255aa3e41c997ff` |
-| `apps/lightcraft` | [storytold/lightcraft](https://github.com/storytold/lightcraft) | `2d62488dd26687ed61320e53ebb97332939cdbc3` |
-| `apps/designcraft` | [storytold/designcraft](https://github.com/storytold/designcraft) | `a3c3f6856799308503425b608a501dd045a3f4e4` |
-| `apps/pdfcraft` | [storytold/pdfcraft](https://github.com/storytold/pdfcraft) | `ec8703ab893317d90548ec3a1fff796eb8c2c877` |
+| `apps/photocraft` | [`7199576`](https://github.com/storytold/photocraft/commit/7199576a936087c52b0febe1b884885e163462e9) | `05a19c3f8b93d839f07c2730888c4ff7a6ff710b` |
+| `apps/vectorcraft` | [`c6e0514`](https://github.com/storytold/vectorcraft/commit/c6e0514cbe0f8494d6fdf71024718f78a0b2d9ba) | `8e3694458a557dfa30e575997153398419f28d40` |
+| `apps/filmcraft` | [`8df7ab5`](https://github.com/storytold/filmcraft/commit/8df7ab5ee6212abc56ac80dff235e3b6443cbd57) | `f4fbccc95bb4eb9a5716371ea87545269a10720d` |
+| `apps/effectcraft` | [`98ea124`](https://github.com/storytold/effectcraft/commit/98ea1248ceee0f15dcfedfe10255aa3e41c997ff) | `77444186ba9aca2815127e339db54040630acda5` |
+| `apps/lightcraft` | [`2d62488`](https://github.com/storytold/lightcraft/commit/2d62488dd26687ed61320e53ebb97332939cdbc3) | `9ae0547062a962439ea2570e0a10fa114b541b40` |
+| `apps/designcraft` | [`a3c3f68`](https://github.com/storytold/designcraft/commit/a3c3f6856799308503425b608a501dd045a3f4e4) | `00d5991af78d935b0d77f51cf4cabf3b1621001b` |
+| `apps/pdfcraft` | [`ec8703a`](https://github.com/storytold/pdfcraft/commit/ec8703ab893317d90548ec3a1fff796eb8c2c877) | `8e56343ba27d24695ac53139bfb1d051fa18dd5d` |
 
-These were the default-branch commits retrieved on 2026-11-29. Each pinned Cargo manifest declares Rust 1.95 and MIT OR Apache-2.0. Each root tree contains LICENSE-MIT, LICENSE-APACHE and NOTICE. The submodules preserve the entire upstream tree unchanged, including licenses, asset attribution, AGENTS.md and build configuration. The exact upstream dependencies, assets, trademark terms and distribution obligations still require a comprehensive audit before packaging or redistribution.
+Machine-readable provenance: [upstream-pins.json](upstream-pins.json). The one-time import workflow fetches all seven commits, confirms each upstream tree hash, rejects nested Gitlinks and suspected LFS pointers, stages original trees under apps/, and verifies exact subtree identity before pushing a fast-forward import commit to the dedicated branch. The source inventory check validates the checked-out import with no submodule initialization. The import must succeed before this phase is complete.
 
-## Working with independent checkouts
+Each upstream project declares MIT OR Apache-2.0. All original license and NOTICE files, source, original branding and asset attribution remain intact for provenance. Do not package or distribute restricted ArtCraft marks in an independent product. Audit bundled assets, third-party dependencies and trademark terms before release. Mosaic's own code license remains undecided.
 
-```sh
-git submodule update --init
-python3 scripts/verify_upstream.py
-cargo test -p mosaic-core
-# Phase 2B only: build an individual engine in its own directory
-# cd apps/photocraft && cargo check --workspace
-```
+Once the import is complete, ordinary Git clone retrieves the tracked source files. The upstream repository need not be contacted to retrieve those files. This does not vendor external Cargo dependencies or craft-libs, and does not imply offline builds. Original upstream commit history is not included, only exact source snapshots and provenance. Any LFS content, generated files or other external assets need separate review.
 
-The root Cargo workspace excludes every upstream app. Do not flatten the workspaces, unify their Cargo.lock files, or rewrite shared dependency versions merely to make a combined build compile. Each engine may have its own toolchain and patches. Submodule paths are source boundaries, not process or security isolation. No upstream runtime or executable is invoked by Mosaic yet.
-
-When engine changes are necessary, create a dedicated fork or submit an upstream patch, then update the corresponding Git URL and reviewed commit in a dedicated PR. Never commit dirty upstream working directories or blindly track latest. Do not remove original notices. ArtCraft logos and branding are not granted by the code licenses; do not distribute an independent modified product with restricted branding. Mosaic's own code license remains undecided.
-
-## Verification gate
-
-The separate source-inventory CI initializes the seven pinned repositories and checks their exact Gitlink commits, expected URLs, manifests, license files, clean tracked working trees and exclusion from the root Cargo workspace. It does not execute upstream build scripts or certify dependencies, editing behavior, licensing compliance or performance. Existing shell CI remains unchanged. Phase 2B must independently verify actual engine builds.
+The initial source gate deliberately compares each subtree hash to the pristine baseline. Future intentional engine modifications must explicitly update the validation policy in a reviewed change, preserving original provenance. Phase 2B independently builds each engine; no engine functionality, embedding or Live Linking is verified by this milestone.

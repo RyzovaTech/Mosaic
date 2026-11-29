@@ -1,0 +1,20 @@
+name: One-time full source import
+on:
+  push:
+    branches: [phase-2a1/full-source-independence]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    if: github.ref == 'refs/heads/phase-2a1/full-source-independence'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: phase-2a1/full-source-independence
+          submodules: false
+          fetch-depth: 1
+      - name: Fetch and vendor exact pinned source trees
+        run: python3 scripts/import_upstream.py
