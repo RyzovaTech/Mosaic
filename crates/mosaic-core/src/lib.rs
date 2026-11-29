@@ -2,6 +2,7 @@
 
 pub mod adapter;
 pub mod bridge;
+pub mod runtime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Workspace {

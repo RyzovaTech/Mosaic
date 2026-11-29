@@ -57,6 +57,11 @@ pub struct Bridge { session: u64, last_request: u64, next_id: u64, endpoints: Ve
 impl Bridge {
     pub fn new() -> Result<Self> {
         let session=NEXT_SESSION.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|n|n.checked_add(1)).map_err(|_|Fault::Exhausted)?;
+        Self::with_session(session)
+    }
+    /// Explicit host-assigned incarnation for a single private worker process.
+    pub(crate) fn with_session(session:u64)->Result<Self>{
+        if session==0{return Err(Fault::WrongSession);}
         Ok(Self{session,last_request:0,next_id:1,endpoints:Vec::new(),grants:Vec::new()})
     }
     pub fn session(&self)->u64 { self.session }
