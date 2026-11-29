@@ -1,6 +1,6 @@
 # Integration boundary
 
-Phase 1 is a shell, not an engine merge. Each workspace owns native engine document state when an adapter is added. The shell owns navigation, session metadata and view routing only. Do not replace native documents with a lowest-common-denominator model.
+Phase 1 is a shell, not an engine merge. Phase 2A registers seven upstream Git submodules under `apps/`, preserving their own workspaces, histories, build configuration, licenses and source layouts. See [source inventory](upstream-sources.md). Each workspace owns native engine document state when an adapter is added. The shell owns navigation, session metadata and view routing only. Do not replace native documents with a lowest-common-denominator model.
 
 ## Observed upstream constraint
 
@@ -23,7 +23,10 @@ Evaluate a compatible common Craft revision plus embedded views versus isolated 
 ## Gates
 
 - P1: build, core tests, manual tab navigation and platform smoke test; no active tool pretends to edit a file.
-- P2: pick exact upstream commits, retain licenses, run upstream tests; connect Photo and Film native documents in one shell; preserve edit/save round trips. Verify dirty document close and engine error handling. Extend to other engines only after the adapter boundary works.
+- P2A: pin seven source environments and verify clean checkouts, license-file presence and workspace separation.
+- P2B: independently build and test each pinned upstream engine with its own toolchain/dependency graph; record failures and resource requirements.
+- P2C: design a versioned Mosaic Bridge protocol.
+- P2D: connect Photo and Film native documents in one shell; preserve edit/save round trips. Verify dirty document close and engine error handling. Extend to other engines only after the adapter boundary works.
 - P3: implement typed asset references, revision events, dependency cycle rejection, stale preview invalidation, explicit snapshot versus live mode, and export correctness. Demonstrate Photo edit -> Film preview update without manual export/import. No silent flattening or source mutation.
 - P4: measure startup, per-engine memory, GPU use and latency; implement resource budgets based on measurements.
 

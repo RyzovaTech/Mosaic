@@ -1,8 +1,12 @@
-# Mosaic — Phase 1 foundation
+# Mosaic — Phase 2A source foundation
 
 Seven creative engines. One creative space. Experimental, desktop-first workspace.
 
-**Status:** source-only shell starter; no ArtCraft engines integrated. Rust compilation and GUI runtime have not been verified in the authoring environment. This is not a creative editor yet. No upstream code or logos are bundled. No external service, login or telemetry is included in the shell code.
+**Status:** standalone shell with seven pinned upstream source submodules; no ArtCraft engines integrated into the UI. Phase 1 Linux CI passed; manual GUI and other platform verification remain pending. This is not a creative editor yet. Upstream source and original assets are retained in their independent checkouts, not bundled in the Mosaic binary. No external service, login or telemetry is included in the shell code.
+
+## Source checkout
+
+Clone with `git clone --recurse-submodules https://github.com/RyzovaTech/Mosaic.git`, or run `git submodule update --init` in an existing checkout. Gitlinks pin the exact upstream commits; never use `--remote` for reproducible builds. See [source inventory](docs/upstream-sources.md). The Mosaic shell can still build without initializing the upstream submodules.
 
 ## Run
 
@@ -30,6 +34,8 @@ All metadata is session-only. Closing the app loses it. There are no file import
 
 - `crates/mosaic-core`: UI-independent workspace/document state with six unit tests.
 - `apps/mosaic`: native shell, nested tabs, contextual disabled tool palette and shared document navigation.
+- `apps/{photocraft,vectorcraft,filmcraft,effectcraft,lightcraft,designcraft,pdfcraft}`: independent pinned upstream Git submodules.
+- `docs/upstream-sources.md`: exact source pins and independent build boundaries.
 - `docs/integration.md`: upstream integration boundary and Phase 2 acceptance gates.
 
 ## Attribution and licensing
