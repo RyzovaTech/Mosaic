@@ -1,138 +1,199 @@
+mod controller;
+mod preview;
+use controller::{Action,Controller,extension};
 use eframe::egui;
-use mosaic_core::{DocumentId, Project, Workspace};
+use mosaic_core::{Workspace,adapter::{Capability,ClosePolicy}};
+use std::{path::PathBuf,time::Duration};
 
-#[derive(Default)]
-struct Mosaic {
-    project: Project,
-    rename: Option<(DocumentId, String)>,
-    message: String,
+struct Pane{
+    workspace:Workspace,controller:Option<Controller>,texture:Option<egui::TextureHandle>,
+    path:String,title:String,message:String,confirm_discard:bool,confirm_lost:bool,
 }
-
-impl Mosaic {
-    fn new_document(&mut self) {
-        if let Err(err) = self.project.create(self.project.active_workspace()) {
-            self.message = format!("Could not create tab: {err:?}");
+impl Pane{
+    fn submit(&mut self,a:Action){
+        if let Some(c)=&mut self.controller{
+            match c.submit(a){Ok(())=>self.message="Working…".into(),Err(e)=>self.message=e}
         }
     }
-}
-
-impl eframe::App for Mosaic {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        egui::TopBottomPanel::top("workspaces").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("Mosaic");
-                ui.label("Phase 1 · workspace shell");
-            });
-            egui::ScrollArea::horizontal().id_salt("main-tabs").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for workspace in Workspace::ALL {
-                        let label = format!("{} ({})", workspace.name(), self.project.documents(workspace).len());
-                        if ui.selectable_label(self.project.active_workspace() == workspace, label).clicked() {
-                            self.project.switch(workspace);
-                        }
-                    }
-                });
-            });
-        });
-        let workspace = self.project.active_workspace();
-        egui::TopBottomPanel::top("documents").show(ctx, |ui| {
-            let documents = self.project.documents(workspace).to_vec();
-            let active = self.project.active_document(workspace);
-            ui.horizontal(|ui| {
-                if ui.button("+ New tab").clicked() { self.new_document(); }
-                egui::ScrollArea::horizontal().id_salt("document-tabs").show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for doc in documents {
-                            ui.push_id(doc.id.value(), |ui| {
-                                if ui.selectable_label(active == Some(doc.id), &doc.title).clicked() {
-                                    let _ = self.project.focus(doc.id);
-                                }
-                                if ui.small_button("Rename").clicked() { self.rename = Some((doc.id, doc.title.clone())); }
-                                if ui.small_button("×").on_hover_text("Close tab (shell metadata only)").clicked() {
-                                    let _ = self.project.close(doc.id);
-                                    if self.rename.as_ref().map(|r| r.0) == Some(doc.id) { self.rename = None; }
-                                }
-                            });
-                        }
-                    });
-                });
-            });
-        });
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Local session · no accounts or network services");
-                ui.separator();
-                ui.label("0 creative engines attached · tabs are not saved");
-                if !self.message.is_empty() { ui.label(&self.message); }
-            });
-        });
-        egui::SidePanel::left("tools").default_width(140.0).show(ctx, |ui| {
-            ui.heading("Tools");
-            ui.label("Planned engine tools");
-            ui.separator();
-            for tool in workspace.tools() { ui.add_enabled(false, egui::Button::new(*tool)); }
-            ui.separator();
-            ui.label("Tools activate after an engine adapter is integrated.");
-        });
-        egui::SidePanel::right("registry").default_width(240.0).show(ctx, |ui| {
-            ui.heading("Project documents");
-            ui.label("Shared across workspaces");
-            ui.separator();
-            let docs: Vec<_> = self.project.all_documents().cloned().collect();
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                if docs.is_empty() { ui.label("Create a tab to add a document reference."); }
-                for doc in docs {
-                    let label = format!("{} · {}", doc.owner.name(), doc.title);
-                    if ui.button(label).on_hover_text("Open original workspace").clicked() { let _ = self.project.focus(doc.id); }
+    fn poll(&mut self,ctx:&egui::Context){
+        let Some(c)=&mut self.controller else{return;};
+        while let Some(e)=c.poll(){
+            self.message=e.message;
+            self.texture=None;
+            if let Some(p)=e.preview{
+                match preview::rgba(p){
+                    Ok((size,rgba))=>self.texture=Some(ctx.load_texture(format!("native-{}",self.workspace.name()),egui::ColorImage::from_rgba_unmultiplied(size,&rgba),egui::TextureOptions::LINEAR)),
+                    Err(e)=>self.message.push_str(&format!(" Preview decode: {e}")),
                 }
-            });
-            ui.separator();
-            ui.label("Live Linking: not implemented yet");
-        });
-        let workspace = self.project.active_workspace();
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading(format!("{} workspace", workspace.name()));
-            ui.separator();
-            if let Some(doc) = self.project.active_document(workspace).and_then(|id| self.project.document(id)) {
-                ui.heading(&doc.title);
-                ui.label(format!("Session document ID: {}", doc.id.value()));
-                ui.add_space(24.0);
-                ui.label("Engine not attached. This is a document tab, not a native creative file.");
-            } else {
-                ui.label("No document is open in this workspace.");
-                if ui.button("Create document tab").clicked() { self.new_document(); }
-            }
-        });
-        if let Some((id, mut name)) = self.rename.take() {
-            let mut open = true;
-            let mut apply = false;
-            let mut cancel = false;
-            egui::Window::new("Rename document tab").open(&mut open).collapsible(false).show(ctx, |ui| {
-                ui.text_edit_singleline(&mut name);
-                ui.horizontal(|ui| {
-                    apply = ui.button("Apply").clicked();
-                    cancel = ui.button("Cancel").clicked();
-                });
-            });
-            if open && !cancel {
-                if apply {
-                    match self.project.rename(id, &name) {
-                        Ok(()) => self.message.clear(),
-                        Err(err) => { self.message = format!("Rename failed: {err:?}"); self.rename = Some((id, name)); }
-                    }
-                } else { self.rename = Some((id, name)); }
             }
         }
     }
 }
-
-fn main() -> eframe::Result<()> {
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1150.0, 760.0]).with_min_inner_size([760.0, 480.0]),
-        ..Default::default()
-    };
-    eframe::run_native("Mosaic — Experimental workspace", options, Box::new(|cc| {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
-        Ok(Box::new(Mosaic::default()))
+struct Mosaic{active:Workspace,panes:Vec<Pane>,worker_root:PathBuf,quit_message:String,smoke:bool,frames:u32}
+impl Mosaic{
+    fn new(ctx:&egui::Context,smoke:bool)->Self{
+        // Never search PATH or download executables. The user/developer chooses a trusted
+        // directory before starting Mosaic; no untrusted document controls this location.
+        let worker_root=std::env::var_os("MOSAIC_WORKER_DIR").map(PathBuf::from).unwrap_or_else(||std::env::current_exe().ok().and_then(|p|p.parent().map(|p|p.join("workers"))).unwrap_or_default());
+        let panes=Workspace::ALL.iter().map(|&workspace|{
+            let repaint=ctx.clone();
+            let (controller,message)=match Controller::new(&worker_root,workspace,Duration::from_secs(60),move||repaint.request_repaint()){
+                Ok(c)=>(Some(c),String::new()),Err(e)=>(None,format!("Controller unavailable: {e}")),
+            };
+            Pane{workspace,controller,texture:None,path:String::new(),title:format!("Untitled {}",workspace.name()),message,confirm_discard:false,confirm_lost:false}
+        }).collect();
+        Self{active:Workspace::Photo,panes,worker_root,quit_message:String::new(),smoke,frames:0}
+    }
+    fn guard_quit(&mut self,ctx:&egui::Context){
+        if !ctx.input(|i|i.viewport().close_requested()){return;}
+        let busy=self.panes.iter().any(|p|p.controller.as_ref().is_some_and(|c|c.busy));
+        let docs=self.panes.iter().any(|p|p.controller.as_ref().is_some_and(|c|c.state.title.is_some()));
+        if busy||docs{
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.quit_message="Finish running operations and close or acknowledge every native document before quitting.".into();return;
+        }
+        let mut disconnect=false;
+        for p in &mut self.panes{
+            if p.controller.as_ref().is_some_and(|c|c.state.connected){p.submit(Action::Disconnect);disconnect=true;}
+        }
+        if disconnect{
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.quit_message="Stopping idle workers. Close the window again after they disconnect.".into();
+        }
+    }
+}
+fn fixed_commands(w:Workspace)->&'static [(&'static str,&'static str,&'static str)]{
+    match w{
+        Workspace::Photo=>&[("Add layer","layer.new.layer",r#"{"name":"Mosaic layer"}"#),("Fill blue","edit.fill",r##"{"color":"#336699"}"##)],
+        Workspace::Vector=>&[("Add rectangle","shape.rectangle",r#"{"x":10,"y":10,"width":50,"height":40}"#),("Add ellipse","shape.ellipse",r#"{"x":15,"y":15,"width":35,"height":25}"#)],
+        Workspace::Film=>&[("Add marker","markers.add",r#"{"frame":0,"name":"Mosaic marker"}"#)],
+        Workspace::Effects=>&[("Add solid layer","layer.newSolid",r#"{"name":"Mosaic solid"}"#)],
+        Workspace::Light=>&[("Rate 4 stars","photo.rate",r#"{"rating":4}"#),("Flush catalog","catalog.flush","{}")],
+        Workspace::Design=>&[("Add text frame","frame.create",r#"{"rect":[0,0,100,100],"content":"text","text":"Mosaic","caret":false}"#)],
+        Workspace::Pdf=>&[("Rotate first page 90°","page.rotate",r#"{"degrees":90}"#)],
+    }
+}
+impl eframe::App for Mosaic{
+    fn update(&mut self,ctx:&egui::Context,_frame:&mut eframe::Frame){
+        for p in &mut self.panes{p.poll(ctx);}
+        self.guard_quit(ctx);
+        egui::TopBottomPanel::top("workspaces").show(ctx,|ui|{
+            ui.horizontal(|ui|{ui.heading("Mosaic");ui.label("Experimental native workspace · 2D.1");});
+            egui::ScrollArea::horizontal().id_salt("workspace-tabs").show(ui,|ui|{
+                ui.horizontal(|ui|{
+                    for p in &self.panes{
+                        let mark=match &p.controller{Some(c) if c.busy=>" …",Some(c) if c.state.lost=>" !",Some(c) if c.state.connected=>" •",_=>""};
+                        if ui.selectable_label(self.active==p.workspace,format!("{}{mark}",p.workspace.name())).clicked(){self.active=p.workspace;}
+                    }
+                });
+            });
+        });
+        egui::TopBottomPanel::bottom("status").show(ctx,|ui|{
+            ui.horizontal_wrapped(|ui|{
+                let connected=self.panes.iter().filter(|p|p.controller.as_ref().is_some_and(|c|c.state.connected)).count();
+                ui.label(format!("{connected}/7 connected · local worker IPC · experimental"));
+                if !self.quit_message.is_empty(){ui.separator();ui.label(&self.quit_message);}
+            });
+        });
+        egui::SidePanel::right("registry").default_width(220.0).show(ctx,|ui|{
+            ui.heading("Open documents");ui.separator();
+            for p in &self.panes{
+                if let Some(c)=&p.controller{
+                    if let Some(title)=&c.state.title{
+                        let suffix=if c.state.lost{" [lost]"}else if c.state.dirty!=Some(false){" *"}else{""};
+                        if ui.button(format!("{} · {title}{suffix}",p.workspace.name())).clicked(){self.active=p.workspace;}
+                    }
+                }
+            }
+            ui.separator();ui.label("One native document per workspace in this preview.");
+            ui.label("Live Linking is not implemented.");
+            ui.collapsing("Worker configuration",|ui|{ui.label(self.worker_root.display().to_string());ui.label("Set MOSAIC_WORKER_DIR before launch. Only use trusted local executables.");});
+        });
+        let p=self.panes.iter_mut().find(|p|p.workspace==self.active).expect("seven workspaces");
+        let Some(c)=&p.controller else{egui::CentralPanel::default().show(ctx,|ui|{ui.label(&p.message);});return;};
+        let state=c.state.clone();let idle=!c.busy;
+        let live=state.title.is_some()&&!state.lost&&state.connected;
+        let mut action=None;
+        egui::TopBottomPanel::top("native-document").show(ctx,|ui|{
+            ui.horizontal_wrapped(|ui|{
+                if !state.connected&&!state.lost{
+                    if ui.add_enabled(idle,egui::Button::new("Connect engine")).clicked(){action=Some(Action::Connect);}
+                }else if state.connected{
+                    if ui.add_enabled(idle&&state.title.is_none(),egui::Button::new("Disconnect")).clicked(){action=Some(Action::Disconnect);}
+                }
+                if let Some(title)=&state.title{
+                    ui.strong(title);
+                    ui.label(if state.lost{"Worker lost"}else{match state.dirty{Some(true)=>"Unsaved",Some(false)=>"Saved / clean",None=>"Save status unknown"}});
+                }else{ui.label("No native document");}
+                if ui.add_enabled(idle&&live&&state.supports(Capability::Close),egui::Button::new("Close document")).clicked(){action=Some(Action::Close(ClosePolicy::RefuseDirty));}
+            });
+        });
+        egui::SidePanel::left("tools").default_width(180.0).show(ctx,|ui|{
+            ui.heading("Native tools");
+            for &(label,id,params) in fixed_commands(p.workspace){
+                let enabled=idle&&live&&state.supports(Capability::Command)&&state.commands.iter().any(|s|s==id);
+                if ui.add_enabled(enabled,egui::Button::new(label)).clicked(){action=Some(Action::Command{id:id.into(),params:params.into()});}
+            }
+            ui.separator();ui.label("Other tools are not wired yet.");
+            for tool in p.workspace.tools(){ui.add_enabled(false,egui::Button::new(*tool));}
+        });
+        egui::CentralPanel::default().show(ctx,|ui|{
+            ui.heading(format!("{} workspace",p.workspace.name()));
+            if !idle{ui.horizontal(|ui|{ui.spinner();ui.label("Engine operation running; other workspaces remain available.");});}
+            if !p.message.is_empty(){ui.label(&p.message);}
+            if state.lost{
+                ui.colored_label(egui::Color32::YELLOW,"Native process disconnected. Unsaved changes may be lost.");
+                if let Some(path)=&state.saved{ui.label(format!("Last saved/opened path: {}",path.display()));if ui.button("Use saved path").clicked(){p.path=path.display().to_string();}}
+                if ui.add_enabled(idle,egui::Button::new("Acknowledge lost document")).clicked(){p.confirm_lost=true;}
+                return;
+            }
+            if !state.connected{ui.label("Connect this engine to start. No placeholder document is created.");return;}
+            if state.title.is_none(){
+                ui.horizontal(|ui|{ui.label("Title");ui.text_edit_singleline(&mut p.title);
+                    if ui.add_enabled(idle&&state.supports(Capability::Create),egui::Button::new("New native document")).clicked(){action=Some(Action::Create(p.title.clone()));}});
+            }
+            ui.label(format!("Absolute {} path",extension(p.workspace)));
+            ui.text_edit_singleline(&mut p.path);
+            ui.horizontal_wrapped(|ui|{
+                if ui.add_enabled(idle&&!live&&state.supports(Capability::OpenNative),egui::Button::new("Open")).clicked(){action=Some(Action::Open(PathBuf::from(&p.path)));}
+                if ui.add_enabled(idle&&live&&state.supports(Capability::SaveNewNative),egui::Button::new("Save as new file")).clicked(){action=Some(Action::SaveNew(PathBuf::from(&p.path)));}
+                if ui.add_enabled(idle&&live,egui::Button::new("Refresh")).clicked(){action=Some(Action::Refresh);}
+                if ui.add_enabled(idle&&live&&p.workspace!=Workspace::Light,egui::Button::new("Discard and close…")).clicked(){p.confirm_discard=true;}
+            });
+            if let Some(path)=&state.saved{ui.label(format!("Native path: {}",path.display()));}
+            ui.separator();
+            if let Some(t)=&p.texture{
+                let native=t.size_vec2();let available=ui.available_size().max(egui::vec2(1.0,1.0));
+                let scale=(available.x/native.x).min(available.y/native.y).min(4.0);
+                ui.label("Native engine preview · not an interactive full-resolution canvas yet");
+                ui.centered_and_justified(|ui|{ui.add(egui::Image::new((t.id(),native*scale)));});
+            }else if live&&!state.supports(Capability::Preview){ui.label("This adapter does not expose a preview.");}
+            else if live{ui.label("No current preview. Refresh after the engine operation.");}
+        });
+        if p.confirm_discard{
+            egui::Window::new("Discard unsaved edits?").collapsible(false).show(ctx,|ui|{
+                ui.label("Changes since the last save may be lost. This cannot be undone.");
+                ui.horizontal(|ui|{if ui.button("Cancel").clicked(){p.confirm_discard=false;}if ui.add_enabled(idle,egui::Button::new("Discard and close")).clicked(){p.confirm_discard=false;action=Some(Action::Close(ClosePolicy::Discard));}});
+            });
+        }
+        if p.confirm_lost{
+            egui::Window::new("Acknowledge lost document").collapsible(false).show(ctx,|ui|{
+                ui.label("The old process is gone. This clears only the lost session entry, not any saved file.");
+                ui.horizontal(|ui|{if ui.button("Cancel").clicked(){p.confirm_lost=false;}if ui.add_enabled(idle,egui::Button::new("Acknowledge")).clicked(){p.confirm_lost=false;action=Some(Action::ForgetLost);}});
+            });
+        }
+        if let Some(a)=action{p.submit(a);}
+        if self.smoke{
+            self.frames+=1;
+            if self.frames>=3{println!("MOSAIC_DESKTOP_FRAME_PASS");ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
+            else{ctx.request_repaint();}
+        }
+    }
+}
+fn main()->eframe::Result<()>{
+    let smoke=std::env::args().any(|a|a=="--ci-frame-smoke");
+    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1150.0,760.0]).with_min_inner_size([760.0,480.0]),..Default::default()};
+    eframe::run_native("Mosaic — Experimental workspace",options,Box::new(move|cc|{
+        cc.egui_ctx.set_visuals(egui::Visuals::dark());Ok(Box::new(Mosaic::new(&cc.egui_ctx,smoke)))
     }))
 }
