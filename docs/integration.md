@@ -1,6 +1,6 @@
 # Integration boundary
 
-Phase 1 is a shell, not an engine merge. Phase 2A registers seven upstream Git submodules under `apps/`, preserving their own workspaces, histories, build configuration, licenses and source layouts. See [source inventory](upstream-sources.md). Each workspace owns native engine document state when an adapter is added. The shell owns navigation, session metadata and view routing only. Do not replace native documents with a lowest-common-denominator model.
+Phase 1 is a shell, not an engine merge. Phase 2A.1 replaces the seven Gitlinks under `apps/` with exact upstream source trees in Mosaic history, preserving their own workspaces, build configuration, licenses and source layouts. Upstream commit and tree provenance is recorded; upstream commit history is not imported. See [source inventory](upstream-sources.md). Each workspace owns native engine document state when an adapter is added. The shell owns navigation, session metadata and view routing only. Do not replace native documents with a lowest-common-denominator model.
 
 ## Observed upstream constraint
 
@@ -23,7 +23,7 @@ Evaluate a compatible common Craft revision plus embedded views versus isolated 
 ## Gates
 
 - P1: build, core tests, manual tab navigation and platform smoke test; no active tool pretends to edit a file.
-- P2A: pin seven source environments and verify clean checkouts, license-file presence and workspace separation.
+- P2A/2A.1: vendor seven exact pinned source environments and verify tree identity, license-file presence and workspace separation.
 - P2B: independently build and test each pinned upstream engine with its own toolchain/dependency graph; record failures and resource requirements.
 - P2C: design a versioned Mosaic Bridge protocol.
 - P2D: connect Photo and Film native documents in one shell; preserve edit/save round trips. Verify dirty document close and engine error handling. Extend to other engines only after the adapter boundary works.

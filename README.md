@@ -1,12 +1,12 @@
-# Mosaic — Phase 2A source foundation
+# Mosaic — Phase 2A.1 full source foundation
 
 Seven creative engines. One creative space. Experimental, desktop-first workspace.
 
-**Status:** standalone shell with seven pinned upstream source submodules; no ArtCraft engines integrated into the UI. Phase 1 Linux CI passed; manual GUI and other platform verification remain pending. This is not a creative editor yet. Upstream source and original assets are retained in their independent checkouts, not bundled in the Mosaic binary. No external service, login or telemetry is included in the shell code.
+**Status:** standalone shell with seven vendored upstream source environments (source import must pass verification); no ArtCraft engines integrated into the UI. Phase 1 Linux CI passed; manual GUI and other platform verification remain pending. This is not a creative editor yet. Upstream source and original assets belong to independent directories under apps/, not bundled in the Mosaic binary. No external service, login or telemetry is included in the shell code.
 
 ## Source checkout
 
-Clone with `git clone --recurse-submodules https://github.com/RyzovaTech/Mosaic.git`, or run `git submodule update --init` in an existing checkout. Gitlinks pin the exact upstream commits; never use `--remote` for reproducible builds. See [source inventory](docs/upstream-sources.md). The Mosaic shell can still build without initializing the upstream submodules.
+After the import commit is present, use ordinary `git clone https://github.com/RyzovaTech/Mosaic.git`. The complete pinned tracked source trees live in the Mosaic repository itself. No submodule initialization is needed. See [source inventory](docs/upstream-sources.md).
 
 ## Run
 
@@ -34,7 +34,7 @@ All metadata is session-only. Closing the app loses it. There are no file import
 
 - `crates/mosaic-core`: UI-independent workspace/document state with six unit tests.
 - `apps/mosaic`: native shell, nested tabs, contextual disabled tool palette and shared document navigation.
-- `apps/{photocraft,vectorcraft,filmcraft,effectcraft,lightcraft,designcraft,pdfcraft}`: independent pinned upstream Git submodules.
+- `apps/{photocraft,vectorcraft,filmcraft,effectcraft,lightcraft,designcraft,pdfcraft}`: independent vendored upstream source trees.
 - `docs/upstream-sources.md`: exact source pins and independent build boundaries.
 - `docs/integration.md`: upstream integration boundary and Phase 2 acceptance gates.
 

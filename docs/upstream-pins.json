@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "sources": [
+    {
+      "name": "photocraft",
+      "path": "apps/photocraft",
+      "url": "https://github.com/storytold/photocraft.git",
+      "commit": "7199576a936087c52b0febe1b884885e163462e9",
+      "tree": "05a19c3f8b93d839f07c2730888c4ff7a6ff710b",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "vectorcraft",
+      "path": "apps/vectorcraft",
+      "url": "https://github.com/storytold/vectorcraft.git",
+      "commit": "c6e0514cbe0f8494d6fdf71024718f78a0b2d9ba",
+      "tree": "8e3694458a557dfa30e575997153398419f28d40",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "filmcraft",
+      "path": "apps/filmcraft",
+      "url": "https://github.com/storytold/filmcraft.git",
+      "commit": "8df7ab5ee6212abc56ac80dff235e3b6443cbd57",
+      "tree": "f4fbccc95bb4eb9a5716371ea87545269a10720d",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "effectcraft",
+      "path": "apps/effectcraft",
+      "url": "https://github.com/storytold/effectcraft.git",
+      "commit": "98ea1248ceee0f15dcfedfe10255aa3e41c997ff",
+      "tree": "77444186ba9aca2815127e339db54040630acda5",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "lightcraft",
+      "path": "apps/lightcraft",
+      "url": "https://github.com/storytold/lightcraft.git",
+      "commit": "2d62488dd26687ed61320e53ebb97332939cdbc3",
+      "tree": "9ae0547062a962439ea2570e0a10fa114b541b40",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "designcraft",
+      "path": "apps/designcraft",
+      "url": "https://github.com/storytold/designcraft.git",
+      "commit": "a3c3f6856799308503425b608a501dd045a3f4e4",
+      "tree": "00d5991af78d935b0d77f51cf4cabf3b1621001b",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "pdfcraft",
+      "path": "apps/pdfcraft",
+      "url": "https://github.com/storytold/pdfcraft.git",
+      "commit": "ec8703ab893317d90548ec3a1fff796eb8c2c877",
+      "tree": "8e56343ba27d24695ac53139bfb1d051fa18dd5d",
+      "license": "MIT OR Apache-2.0"
+    }
+  ]
+}
