@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "scope": "Root Cargo.toml declarations inspected at resolved Git revisions; not a per-file license determination.",
+  "sources": [
+    {
+      "repository": "git+https://github.com/storytold/craft-libs",
+      "commit": "af4e8181e69dd26d6f3537b881dd78ec466d374d",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/craft-libs/blob/af4e8181e69dd26d6f3537b881dd78ec466d374d/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/craft-libs",
+      "commit": "610c86792a02aa3d416926ee44e3ec3788dea853",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/craft-libs/blob/610c86792a02aa3d416926ee44e3ec3788dea853/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/craft-libs",
+      "commit": "a4db799563c9ccd7217e1731ec34c58f6ba57248",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/craft-libs/blob/a4db799563c9ccd7217e1731ec34c58f6ba57248/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/craft-libs",
+      "commit": "33fb95c7189686cab2fc0a6dbc1882ce7237e2c2",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/craft-libs/blob/33fb95c7189686cab2fc0a6dbc1882ce7237e2c2/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/craft-libs",
+      "commit": "33be35625e252cc4f06aa375b3b428521faea37d",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/craft-libs/blob/33be35625e252cc4f06aa375b3b428521faea37d/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/craft-libs",
+      "commit": "8fa4db64a9bb943520259ea95331a303ba788f21",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/craft-libs/blob/8fa4db64a9bb943520259ea95331a303ba788f21/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/craft-libs",
+      "commit": "b2d2a1e948c43d95aa769d4f0a06fe6b869edc39",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/craft-libs/blob/b2d2a1e948c43d95aa769d4f0a06fe6b869edc39/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/craft-libs",
+      "commit": "0a6e42b80bfd586aee6ee1144aa98cf1ea37a844",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/craft-libs/blob/0a6e42b80bfd586aee6ee1144aa98cf1ea37a844/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/egui",
+      "commit": "932a73b28560acb1a695533307b2cd0d66a42081",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/egui/blob/932a73b28560acb1a695533307b2cd0d66a42081/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/egui",
+      "commit": "f5025284445ea19c35f746d96fc0b75468b3f560",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/egui/blob/f5025284445ea19c35f746d96fc0b75468b3f560/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/egui",
+      "commit": "b9770908e0f304896f9658d239a7b29cf8af1564",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/egui/blob/b9770908e0f304896f9658d239a7b29cf8af1564/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/egui",
+      "commit": "6d518fc799681571963842f95b55a6b68431b15a",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/egui/blob/6d518fc799681571963842f95b55a6b68431b15a/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/winit",
+      "commit": "f8b490f135ea439dd31aae100bb5591c63cb076f",
+      "declaredLicense": "Apache-2.0",
+      "evidence": "https://github.com/storytold/winit/blob/f8b490f135ea439dd31aae100bb5591c63cb076f/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/winit",
+      "commit": "a517b3846ee8457d84ee4975110bfda6797c44dc",
+      "declaredLicense": "Apache-2.0",
+      "evidence": "https://github.com/storytold/winit/blob/a517b3846ee8457d84ee4975110bfda6797c44dc/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/winprint.rs",
+      "commit": "64e7afd4d1483512385012c340ecaaaf0f3beb7f",
+      "declaredLicense": "BSD-3-Clause",
+      "evidence": "https://github.com/storytold/winprint.rs/blob/64e7afd4d1483512385012c340ecaaaf0f3beb7f/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/winprint.rs",
+      "commit": "8ae097ef941b432b0e7671b1ec3a506800e65e57",
+      "declaredLicense": "BSD-3-Clause",
+      "evidence": "https://github.com/storytold/winprint.rs/blob/8ae097ef941b432b0e7671b1ec3a506800e65e57/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/winprint.rs",
+      "commit": "5f80b9baf6b58937c401656634e42d33f00ddf49",
+      "declaredLicense": "BSD-3-Clause",
+      "evidence": "https://github.com/storytold/winprint.rs/blob/5f80b9baf6b58937c401656634e42d33f00ddf49/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/craft-ai-integrations",
+      "commit": "d94a3593adcff504eaaad9e5aee4c84fd2f07a72",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/craft-ai-integrations/blob/d94a3593adcff504eaaad9e5aee4c84fd2f07a72/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/vectorcraft",
+      "commit": "6b3a6b8788ebcb420d69449199cbdf323888d27e",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/vectorcraft/blob/6b3a6b8788ebcb420d69449199cbdf323888d27e/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/filmcraft",
+      "commit": "e7345f6e04a9bb921c2613a6aa92d162edf39b3b",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/filmcraft/blob/e7345f6e04a9bb921c2613a6aa92d162edf39b3b/Cargo.toml"
+    },
+    {
+      "repository": "git+https://github.com/storytold/indd-utils",
+      "commit": "7f3060e5bce78d21ea70e0d5eacb96edce15dfbe",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "evidence": "https://github.com/storytold/indd-utils/blob/7f3060e5bce78d21ea70e0d5eacb96edce15dfbe/Cargo.toml"
+    }
+  ]
+}
