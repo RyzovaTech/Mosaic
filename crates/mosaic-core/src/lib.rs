@@ -7,6 +7,7 @@ pub mod runtime;
 pub mod workspace;
 pub use workspace::Workspace;
 pub mod chrome;
+pub mod surface;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocumentId(u64);
