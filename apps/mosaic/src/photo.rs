@@ -108,22 +108,22 @@ impl PhotoUi{
             let response=ui.add(egui::Image::new((texture.id(),native*fit*self.zoom)).sense(if draw{egui::Sense::click_and_drag()}else{egui::Sense::hover()}));
             let rect=response.rect;
             if self.rect.is_some_and(|r|r!=rect){self.cancel();}
-            if draw&&response.drag_started(){
+            if draw&&response.drag_started_by(egui::PointerButton::Primary){
                 self.cancel();self.rect=Some(rect);
                 if let Some(p)=ui.input(|i|i.pointer.press_origin()){self.point(rect,p,texture.size());}
             }
-            if draw&&response.dragged()&&self.rect==Some(rect){if let Some(p)=response.interact_pointer_pos(){self.point(rect,p,texture.size());}}
-            if draw&&response.clicked(){
+            if draw&&response.dragged_by(egui::PointerButton::Primary)&&self.rect==Some(rect){if let Some(p)=response.interact_pointer_pos(){self.point(rect,p,texture.size());}}
+            if draw&&response.clicked_by(egui::PointerButton::Primary){
                 self.cancel();self.rect=Some(rect);if let Some(p)=response.interact_pointer_pos(){self.point(rect,p,texture.size());}
             }
-            if draw&&(response.drag_stopped()||response.clicked()){
+            if draw&&(response.drag_stopped_by(egui::PointerButton::Primary)||response.clicked_by(egui::PointerButton::Primary)){
                 if self.rect==Some(rect)&&!self.blocked{
                     if let Some(p)=response.interact_pointer_pos(){self.point(rect,p,texture.size());}
                     if let Some(params)=stroke_params(&self.points,self.size,self.color,self.hardness,self.opacity,self.tool==Tool::Eraser){action=Some(command("paint.stroke",params));}
                 }
                 self.cancel();
             }
-            if !ui.input(|i|i.pointer.primary_down())&&!response.clicked(){self.cancel();}
+            if !ui.input(|i|i.pointer.primary_down())&&!response.clicked_by(egui::PointerButton::Primary){self.cancel();}
             let painter=ui.painter().with_clip_rect(rect);
             let screen=|p:[f32;2]|egui::pos2(rect.min.x+p[0]/native.x*rect.width(),rect.min.y+p[1]/native.y*rect.height());
             for pair in self.points.windows(2){painter.line_segment([screen(pair[0]),screen(pair[1])],egui::Stroke::new(1.5,egui::Color32::LIGHT_GREEN));}

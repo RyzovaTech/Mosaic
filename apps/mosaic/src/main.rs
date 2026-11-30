@@ -150,11 +150,12 @@ impl eframe::App for Mosaic{
         });
         if let Some(id)=focus{if let Some(w)=self.tabs.focus(id){self.active=w;}}
         if add{self.add_tab(ctx);}
-        let Some(id)=self.tabs.active(self.active) else{
+        let active_id=self.tabs.active(self.active);
+        for t in self.tabs.items_mut(){if Some(t.id)!=active_id{t.data.photo.cancel();}}
+        let Some(id)=active_id else{
             egui::CentralPanel::default().show(ctx,|ui|{ui.heading(format!("{} workspace",self.active.name()));ui.label("No native session tabs. Create a tab, then connect its engine.");});
             self.frame_smoke(ctx);return;
         };
-        for t in self.tabs.items_mut(){if t.id!=id{t.data.photo.cancel();}}
         let p=self.tabs.get_mut(id).expect("active tab exists");
         let Some(c)=&p.controller else{egui::CentralPanel::default().show(ctx,|ui|{ui.label(&p.message);});return;};
         let state=c.state.clone();let idle=!c.busy&&!p.retiring;
