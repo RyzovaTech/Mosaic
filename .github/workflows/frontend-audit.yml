@@ -1,0 +1,16 @@
+name: Original frontend audit
+on:
+  push:
+    branches: [phase-2d-reuse/frontend-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  frontend-inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify audited frontend seams
+        run: python3 scripts/audit_frontends.py

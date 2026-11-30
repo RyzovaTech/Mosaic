@@ -1,0 +1,118 @@
+{
+  "schema": 1,
+  "baseline": "bafc97f9d9ea26a7d020e1b6d47d710f33b22bc7",
+  "mosaic_eframe": "=0.31.1",
+  "engines": [
+    {
+      "engine": "photocraft",
+      "app": "PhotocraftApp",
+      "egui_rev": "932a73b28560acb1a695533307b2cd0d66a42081",
+      "winit_rev": "f8b490f135ea439dd31aae100bb5591c63cb076f",
+      "entry": "crates/ui-egui/src/app/frame.rs",
+      "markers": [
+        "pub fn logic_frame(",
+        "pub fn ui_frame("
+      ],
+      "host_notes": "Context + Session + Services; eframe Frame, GPU initialization, control drain, dialogs and window commands",
+      "desktop": "apps/photocraft/src/main.rs",
+      "frontend": "crates/ui-egui/Cargo.toml",
+      "notice": "NOTICE",
+      "brand_license": "docs/brand/LICENSE-brand.txt"
+    },
+    {
+      "engine": "vectorcraft",
+      "app": "VectorcraftApp",
+      "egui_rev": "932a73b28560acb1a695533307b2cd0d66a42081",
+      "winit_rev": "a517b3846ee8457d84ee4975110bfda6797c44dc",
+      "entry": "crates/ui-egui/src/app.rs",
+      "markers": [
+        "pub fn frame_input(",
+        "pub fn ui("
+      ],
+      "host_notes": "Session + Services; native desktop wrapper, window hooks, stylus, input and renderer",
+      "desktop": "apps/vectorcraft/src/main.rs",
+      "frontend": "crates/ui-egui/Cargo.toml",
+      "notice": "NOTICE",
+      "brand_license": "docs/brand/LICENSE-brand.txt"
+    },
+    {
+      "engine": "filmcraft",
+      "app": "FilmcraftApp",
+      "egui_rev": "f5025284445ea19c35f746d96fc0b75468b3f560",
+      "winit_rev": "a517b3846ee8457d84ee4975110bfda6797c44dc",
+      "entry": "crates/ui-egui/src/app.rs",
+      "markers": [
+        "impl eframe::App for FilmcraftApp",
+        "pub fn logic_inner("
+      ],
+      "host_notes": "Session; native creator, host hooks, audio clock, GPU export, media and job pump",
+      "desktop": "apps/filmcraft/src/main.rs",
+      "frontend": "crates/ui-egui/Cargo.toml",
+      "notice": "NOTICE",
+      "brand_license": "docs/brand/LICENSE-brand.txt"
+    },
+    {
+      "engine": "effectcraft",
+      "app": "EffectcraftApp",
+      "egui_rev": "b9770908e0f304896f9658d239a7b29cf8af1564",
+      "winit_rev": "a517b3846ee8457d84ee4975110bfda6797c44dc",
+      "entry": "crates/ui-egui/src/app/frame.rs",
+      "markers": [
+        "pub fn tick("
+      ],
+      "host_notes": "Session; desktop wrapper, eframe Frame/GPU, playback/audio, job/control queues",
+      "desktop": "apps/effectcraft/src/main.rs",
+      "frontend": "crates/ui-egui/Cargo.toml",
+      "notice": "NOTICE",
+      "brand_license": "docs/brand/LICENSE-brand.txt"
+    },
+    {
+      "engine": "lightcraft",
+      "app": "LightcraftApp",
+      "egui_rev": "6d518fc799681571963842f95b55a6b68431b15a",
+      "winit_rev": "a517b3846ee8457d84ee4975110bfda6797c44dc",
+      "entry": "crates/ui-egui/src/app.rs",
+      "markers": [
+        "pub fn logic(",
+        "pub fn ui("
+      ],
+      "host_notes": "Session + Services; catalog journal, render tasks, native desktop wrapper, quit guard",
+      "desktop": "apps/lightcraft/src/main.rs",
+      "frontend": "crates/ui-egui/Cargo.toml",
+      "notice": "NOTICE",
+      "brand_license": "docs/brand/LICENSE-brand.txt"
+    },
+    {
+      "engine": "designcraft",
+      "app": "DesignApp",
+      "egui_rev": "6d518fc799681571963842f95b55a6b68431b15a",
+      "winit_rev": "a517b3846ee8457d84ee4975110bfda6797c44dc",
+      "entry": "crates/ui-egui/src/app.rs",
+      "markers": [
+        "pub fn logic(",
+        "pub fn ui("
+      ],
+      "host_notes": "Session + Services; native wrapper, layout/render jobs, quit and native menus",
+      "desktop": "apps/designcraft/src/main.rs",
+      "frontend": "crates/ui-egui/Cargo.toml",
+      "notice": "NOTICE",
+      "brand_license": "docs/brand/LICENSE-brand.txt"
+    },
+    {
+      "engine": "pdfcraft",
+      "app": "PdfCraftApp",
+      "egui_rev": "f5025284445ea19c35f746d96fc0b75468b3f560",
+      "winit_rev": "a517b3846ee8457d84ee4975110bfda6797c44dc",
+      "entry": "crates/ui-egui/src/app.rs",
+      "markers": [
+        "impl eframe::App for PdfCraftApp",
+        "pub fn with_host("
+      ],
+      "host_notes": "Context/intake or Host + AppServices; Wgpu/Glow fallback, settings, on_exit, document panes",
+      "desktop": "apps/pdfcraft/src/main.rs",
+      "frontend": "crates/ui-egui/Cargo.toml",
+      "notice": "NOTICE",
+      "brand_license": "docs/brand/LICENSE-brand.txt"
+    }
+  ]
+}
