@@ -5,7 +5,9 @@ pub struct Editor(FilmcraftApp);
 impl NativeEditor for Editor{
     const WORKSPACE:Workspace=Workspace::Film;
     const NAME:&'static str="filmcraft";
-    fn new(_: &Context,_:&Path)->Self{
+    fn new(c: &Context,_:&Path)->Self{
+        filmcraft_ui_egui::framework::install(c,"mosaic-film-proof").expect("original Film UI runtime");
+        filmcraft_ui_egui::install_ime_reset_callbacks(c);
         let mut s=filmcraft_engine::Session::default();
         s.execute("file.newProject",json!({"name":"Mosaic film fixture"})).unwrap();
         s.execute("file.newSequence",json!({"name":"Native sequence"})).unwrap();

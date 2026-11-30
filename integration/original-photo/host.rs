@@ -218,7 +218,7 @@ mod tests{
 #[cfg(test)]
 mod shell_tests{
     use super::*;
-    use egui_kittest::{Harness,kittest::Queryable};
+    use egui_kittest::{Harness,kittest::{Queryable,NodeT}};
     #[test]
     fn native_workspace_and_document_switching(){
         let mut h=Harness::builder().with_size(egui::vec2(1440.0,900.0)).with_max_steps(64)
@@ -233,7 +233,13 @@ mod shell_tests{
         let second=h.state().snapshot().unwrap().active().unwrap();assert_ne!(first,second);
         assert_eq!(h.state().snapshot().unwrap().documents().len(),2);
         let pixels_second=h.state().pixels();assert_ne!(pixels_first,pixels_second);
-        h.query_by_label_contains("Mosaic host proof @").expect("original first document sub-tab").click();
+        {
+            // The original Tab contains its own Close button with the same title.
+            // Match the native accessibility Tab role, not its child Button.
+            let mut matches=h.query_all_by_label_contains("Mosaic host proof @").filter(|n|n.accesskit_node().role()==egui::accesskit::Role::Tab);
+            let tab=matches.next().expect("original first document sub-tab");
+            assert!(matches.next().is_none(),"unique native document tab");tab.click();
+        }
         h.run_steps(6);
         assert_eq!(h.state().snapshot().unwrap().active(),Some(first));assert_eq!(h.state().pixels(),pixels_first);
         h.get_by_label("Close Photo workspace").click();h.run_steps(3);
@@ -246,7 +252,13 @@ mod shell_tests{
         h.get_by_label("Photo workspace").click();h.run_steps(6);
         assert!(h.state().photo_visible());
         assert_eq!(h.state().snapshot().unwrap().active(),Some(first));assert_eq!(h.state().pixels(),pixels_first);
-        h.query_by_label_contains("Mosaic native second @").expect("original second document sub-tab").click();
+        {
+            // The original Tab contains its own Close button with the same title.
+            // Match the native accessibility Tab role, not its child Button.
+            let mut matches=h.query_all_by_label_contains("Mosaic native second @").filter(|n|n.accesskit_node().role()==egui::accesskit::Role::Tab);
+            let tab=matches.next().expect("original second document sub-tab");
+            assert!(matches.next().is_none(),"unique native document tab");tab.click();
+        }
         h.run_steps(6);
         assert_eq!(h.state().snapshot().unwrap().active(),Some(second));assert_eq!(h.state().pixels(),pixels_second);
         assert!(h.query_all_by_label_contains("Create a new layer").next().is_some());

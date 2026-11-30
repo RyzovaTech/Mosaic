@@ -5,7 +5,9 @@ pub struct Editor(EffectcraftApp);
 impl NativeEditor for Editor{
     const WORKSPACE:Workspace=Workspace::Effects;
     const NAME:&'static str="effectcraft";
-    fn new(_: &Context,_:&Path)->Self{
+    fn new(c: &Context,_:&Path)->Self{
+        effectcraft_ui_egui::framework::install(c).expect("original Effects UI runtime");
+        EffectcraftApp::install_ime_reset_hooks(c);
         let mut s=effectcraft_engine::Session::default();
         s.execute("comp.new",json!({"name":"Mosaic effects fixture","width":128,"height":96,"frameRate":30,"duration":2})).unwrap();
         Self(EffectcraftApp::new(s))
