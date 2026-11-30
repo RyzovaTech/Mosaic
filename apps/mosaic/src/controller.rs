@@ -1,4 +1,5 @@
 //! UI-independent asynchronous controller used by the desktop and native CI.
+use crate::claims::{PathClaims,Lease};
 use mosaic_core::{Workspace,adapter::{Capability,ClosePolicy,EngineKind,Preview},bridge::{Document,Fault,FilePurpose,Operation,Payload},runtime::{RuntimeError,Worker}};
 use std::{path::{Path,PathBuf},sync::mpsc::{self,Receiver,SyncSender,TryRecvError},thread,time::Duration};
 
@@ -18,6 +19,7 @@ pub enum Action{
 pub struct State{
     pub connected:bool,pub capabilities:Vec<Capability>,pub commands:Vec<String>,
     pub title:Option<String>,pub saved:Option<PathBuf>,pub dirty:Option<bool>,pub lost:bool,
+    pub pid:Option<u32>,pub incarnation:Option<u64>,
 }
 impl State{pub fn supports(&self,c:Capability)->bool{self.connected&&self.capabilities.contains(&c)}}
 pub struct Event{pub state:State,pub preview:Option<Preview>,pub message:String,pub completed:bool}
@@ -34,7 +36,7 @@ impl Failure{
     fn fatal(&self)->bool{matches!(self,Self::Transport(_)|Self::Protocol)}
 }
 type R<T>=Result<T,Failure>;
-struct Session{worker:Option<Worker>,doc:Option<Document>,state:State,path:PathBuf,kind:EngineKind,timeout:Duration}
+struct Session{worker:Option<Worker>,doc:Option<Document>,state:State,path:PathBuf,kind:EngineKind,timeout:Duration,claims:PathClaims,lease:Option<Lease>}
 impl Session{
     fn worker(&mut self)->R<&mut Worker>{self.worker.as_mut().ok_or(Failure::Local("Connect the engine first."))}
     fn request(&mut self,op:Operation)->R<Payload>{
@@ -44,7 +46,7 @@ impl Session{
     fn require(&self,c:Capability)->R<()>{if self.state.supports(c){Ok(())}else{Err(Failure::Local("This operation is not supported by the connected adapter."))}}
     fn empty(&self)->R<()>{if self.state.title.is_none(){Ok(())}else{Err(Failure::Local("Close the existing document first."))}}
     fn lose(&mut self){
-        self.worker.take();self.doc=None;self.state.connected=false;
+        self.worker.take();self.lease.take();self.doc=None;self.state.connected=false;self.state.pid=None;self.state.incarnation=None;
         self.state.capabilities.clear();self.state.commands.clear();self.state.dirty=None;
         self.state.lost=self.state.title.is_some();
     }
@@ -61,7 +63,7 @@ impl Session{
                 if self.worker.is_some(){return Err(Failure::Local("Already connected."));}
                 if !self.path.is_absolute()||!self.path.is_file(){return Err(Failure::Local("Worker executable missing. Set MOSAIC_WORKER_DIR to a trusted absolute worker directory."));}
                 let w=Worker::spawn(&self.path,self.kind,self.timeout).map_err(Failure::Transport)?;
-                self.worker=Some(w);
+                self.state.pid=Some(w.pid());self.state.incarnation=Some(w.session());self.worker=Some(w);
                 let Payload::Discovery{capabilities,commands,..}=self.request(Operation::Discover)? else{return Err(Failure::Protocol)};
                 self.state.connected=true;self.state.capabilities=capabilities;self.state.commands=commands;
             }
@@ -74,17 +76,19 @@ impl Session{
                 self.empty()?;self.require(Capability::OpenNative)?;
                 if !path.is_absolute(){return Err(Failure::Local("Enter an absolute native file or catalog path."));}
                 let title=path.file_name().and_then(|s|s.to_str()).unwrap_or("Native document").to_owned();
+                let lease=self.claims.claim(&path,false).map_err(Failure::Local)?;
                 let grant=self.worker()?.grant(FilePurpose::Open,&path).map_err(Failure::Transport)?;
                 let p=self.request(Operation::Open{grant})?;
-                self.accept_document(p,title,Some(path))?;
+                self.accept_document(p,title,Some(path))?;self.lease=Some(lease);
             }
             Action::SaveNew(path)=>{
                 self.require(Capability::SaveNewNative)?;
                 let d=self.document()?;
                 if !path.is_absolute()||path.symlink_metadata().is_ok(){return Err(Failure::Local("Choose a new absolute filename that does not exist."));}
+                let lease=self.claims.claim(&path,true).map_err(Failure::Local)?;
                 let grant=self.worker()?.grant(FilePurpose::SaveNew,&path).map_err(Failure::Transport)?;
                 Self::done(self.request(Operation::SaveNew{document:d,grant})?)?;
-                self.state.saved=Some(path);
+                self.state.saved=Some(path);self.lease=Some(lease);
             }
             Action::Command{id,params}=>{
                 self.require(Capability::Command)?;
@@ -97,7 +101,7 @@ impl Session{
                 self.require(Capability::Close)?;
                 let d=self.document()?;
                 Self::done(self.request(Operation::Close{document:d,policy})?)?;
-                self.doc=None;self.state.title=None;self.state.saved=None;self.state.dirty=None;
+                self.doc=None;self.lease.take();self.state.title=None;self.state.saved=None;self.state.dirty=None;
             }
             Action::Disconnect=>{
                 self.empty()?;
@@ -144,17 +148,20 @@ impl Session{
     }
 }
 
-/// Exactly one outstanding action per workspace, bounded request and event queues.
+/// Exactly one outstanding action per tab, bounded request and event queues.
 /// All process startup, disk access, IPC and preview fetch happen off the UI thread.
 pub struct Controller{
-    tx:SyncSender<Action>,rx:Receiver<Event>,pub state:State,pub busy:bool,
+    tx:SyncSender<Action>,rx:Receiver<Event>,pub state:State,pub busy:bool,dead:bool,
 }
 impl Controller{
     pub fn new(root:&Path,w:Workspace,timeout:Duration,wake:impl Fn()+Send+'static)->std::io::Result<Self>{
+        Self::with_claims(root,w,timeout,PathClaims::default(),wake)
+    }
+    pub fn with_claims(root:&Path,w:Workspace,timeout:Duration,claims:PathClaims,wake:impl Fn()+Send+'static)->std::io::Result<Self>{
         let (tx,inbox)=mpsc::sync_channel(1);let (outbox,rx)=mpsc::sync_channel(2);
         let path=worker_path(root,w);let kind=engine(w);
         thread::Builder::new().name(format!("mosaic-ui-{}",w.name())).spawn(move||{
-            let mut s=Session{worker:None,doc:None,state:State::default(),path,kind,timeout};
+            let mut s=Session{worker:None,doc:None,state:State::default(),path,kind,timeout,claims,lease:None};
             loop{
                 let event=match inbox.recv_timeout(Duration::from_millis(250)){
                     Ok(a)=>Some(s.handle(a)),
@@ -164,10 +171,14 @@ impl Controller{
                 if let Some(e)=event{if outbox.send(e).is_err(){break;}wake();}
             }
         })?;
-        Ok(Self{tx,rx,state:State::default(),busy:false})
+        Ok(Self{tx,rx,state:State::default(),busy:false,dead:false})
     }
     pub fn submit(&mut self,a:Action)->Result<(),String>{
-        if self.busy{return Err("An operation is already running in this workspace.".into());}
+        if self.busy{return Err("An operation is already running in this tab.".into());}
+        if self.dead{
+            if matches!(a,Action::ForgetLost)&&self.state.lost{self.state=State::default();return Ok(());}
+            return Err("Controller stopped. Remove the empty tab and create a new one.".into());
+        }
         self.tx.try_send(a).map_err(|e|format!("Cannot queue operation: {e}"))?;
         self.busy=true;Ok(())
     }
@@ -176,10 +187,10 @@ impl Controller{
             Ok(e)=>{if e.completed{self.busy=false;}self.state=e.state.clone();Some(e)}
             Err(TryRecvError::Empty)=>None,
             Err(TryRecvError::Disconnected) if self.busy||self.state.connected=>{
-                self.busy=false;self.state.connected=false;self.state.lost=self.state.title.is_some();self.state.dirty=None;self.state.capabilities.clear();self.state.commands.clear();
+                self.dead=true;self.busy=false;self.state.connected=false;self.state.pid=None;self.state.incarnation=None;self.state.lost=self.state.title.is_some();self.state.dirty=None;self.state.capabilities.clear();self.state.commands.clear();
                 Some(Event{state:self.state.clone(),preview:None,message:"Workspace controller stopped; restart Mosaic to reconnect.".into(),completed:true})
             }
-            Err(TryRecvError::Disconnected)=>None,
+            Err(TryRecvError::Disconnected)=>{self.dead=true;None},
         }
     }
 }
