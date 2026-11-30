@@ -1,0 +1,7 @@
+# Phase 2D.2 — Native multi-document tabs
+
+Baseline 9297935a92c343736bfb6a1299daf0328e1f7b4c, PR #13 native controller and Linux desktop frame proof passed.
+
+A–D: bounded stable tab IDs, nested tab selection, registry and independent focus per workspace. E–F: independent native worker process per connected tab, own preview, path, title and dirty state, shared canonical path reservations in the controller threads for existing files and new save destinations. G–H: native close refusal on dirty, explicit discard (not Light), retain lost sessions, close and disconnect before removing a tab, quit guard across all tabs. I: unit tests and dedicated native two-Photo/one-Film concurrent controller test, original native desktop test retained, Xvfb frame smoke exercises adding/focusing/removing empty tabs.
+
+Experimental caps: 14 total, four per workspace, not a measured memory budget. Empty session tabs are not native documents; explicit Connect starts a worker. In-process path reservations do not detect hardlinks or guarantee case folding or OS lock/security; save-new only, no overwrite. Native worker is still one document per process, not native multi-document pooling. Preview decoding bounded but synchronous. No automatic recovery, full editing, Light previews, durable project IDs, OS dialogs, cross-platform verification or licensing clearance. No new dependencies or imported source/lock changes. CI pending.

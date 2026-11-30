@@ -1,5 +1,7 @@
 //! Explicit native CI test: the same controller and decoder modules as the desktop.
 #[path="../src/controller.rs"] mod controller;
+#[path="../src/claims.rs"] mod claims;
+#[path="../src/tabs.rs"] mod tabs;
 #[path="../src/preview.rs"] mod preview;
 use controller::{Action,Controller,Event};
 use mosaic_core::{Workspace,adapter::ClosePolicy};
@@ -45,4 +47,47 @@ fn native_desktop_controller_roundtrip(){
     assert!(run(&mut f,Action::Close(ClosePolicy::RefuseDirty)).state.title.is_none());
     assert!(!run(&mut f,Action::Disconnect).state.connected);
     println!("MOSAIC_DESKTOP_CONTROLLER_PASS native asynchronous Photo/Film operations, PNG/RGBA decoding and dirty close guard");
+}
+
+#[test]
+#[ignore="requires real native worker executables; dedicated CI runs explicitly"]
+fn native_multi_document_tabs(){
+    use claims::PathClaims;use tabs::Tabs;
+    let root=PathBuf::from(std::env::var_os("MOSAIC_WORKER_DIR").expect("worker directory"));
+    let claims=PathClaims::default();let mut tabs=Tabs::default();
+    let mut ids=Vec::new();
+    for w in [Workspace::Photo,Workspace::Photo,Workspace::Film]{
+        ids.push(tabs.add(w,Controller::with_claims(&root,w,Duration::from_secs(30),claims.clone(),||{}).unwrap()).unwrap());
+    }
+    let (a,b,f)=(ids[0],ids[1],ids[2]);
+    for t in tabs.items_mut(){t.data.submit(Action::Connect).unwrap();}
+    let mut pids=std::collections::HashSet::new();let mut sessions=std::collections::HashSet::new();
+    for t in tabs.items_mut(){let e=wait(&mut t.data);assert!(e.state.connected);pids.insert(e.state.pid.unwrap());sessions.insert(e.state.incarnation.unwrap());}
+    assert_eq!(pids.len(),3);assert_eq!(sessions.len(),3);
+    for (id,title) in [(a,"Photo A"),(b,"Photo B"),(f,"Film")]{tabs.get_mut(id).unwrap().submit(Action::Create(title.into())).unwrap();}
+    for t in tabs.items_mut(){assert!(wait(&mut t.data).state.title.is_some());}
+    for id in [a,b]{run(tabs.get_mut(id).unwrap(),Action::Command{id:"layer.new.layer".into(),params:r#"{"name":"Independent layer"}"#.into()});}
+    for (id,color) in [(a,"#336699"),(b,"#cc4422")]{tabs.get_mut(id).unwrap().submit(Action::Command{id:"edit.fill".into(),params:format!("{{\"color\":\"{color}\"}}")}).unwrap();}
+    assert_eq!(tabs.focus(a),Some(Workspace::Photo));assert_eq!(tabs.active(Workspace::Film),Some(f));
+    let ea=wait(tabs.get_mut(a).unwrap());let eb=wait(tabs.get_mut(b).unwrap());
+    assert_eq!(ea.state.dirty,Some(true));assert_eq!(eb.state.dirty,Some(true));
+    let pixels_a=preview::rgba(ea.preview.unwrap()).unwrap();let pixels_b=preview::rgba(eb.preview.unwrap()).unwrap();assert_ne!(pixels_a,pixels_b);
+    assert_eq!(tabs.focus(b),Some(Workspace::Photo));assert_eq!(preview::rgba(run(tabs.get_mut(a).unwrap(),Action::Refresh).preview.unwrap()).unwrap(),pixels_a);
+    let refuse=run(tabs.get_mut(b).unwrap(),Action::Close(ClosePolicy::RefuseDirty));assert!(refuse.state.title.is_some()&&refuse.message.contains("Unsaved changes"));
+    let pa=root.join("tabs-a.pcraft");let pb=root.join("tabs-b.pcraft");
+    tabs.get_mut(a).unwrap().submit(Action::SaveNew(pa.clone())).unwrap();tabs.get_mut(b).unwrap().submit(Action::SaveNew(pb.clone())).unwrap();
+    assert_eq!(wait(tabs.get_mut(a).unwrap()).state.dirty,Some(false));assert_eq!(wait(tabs.get_mut(b).unwrap()).state.dirty,Some(false));
+    assert!(run(tabs.get_mut(b).unwrap(),Action::Close(ClosePolicy::RefuseDirty)).state.title.is_none());
+    let refused=run(tabs.get_mut(b).unwrap(),Action::Open(pa.clone()));assert!(refused.state.title.is_none()&&refused.message.contains("reserved"));
+    let again=run(tabs.get_mut(b).unwrap(),Action::Open(pb));assert_eq!(preview::rgba(again.preview.unwrap()).unwrap(),pixels_b);
+    assert!(run(tabs.get_mut(a).unwrap(),Action::Close(ClosePolicy::RefuseDirty)).state.title.is_none());
+    assert!(!run(tabs.get_mut(a).unwrap(),Action::Disconnect).state.connected);tabs.remove(a).unwrap();
+    assert_eq!(tabs.active(Workspace::Photo),Some(b));assert_eq!(preview::rgba(run(tabs.get_mut(b).unwrap(),Action::Refresh).preview.unwrap()).unwrap(),pixels_b);
+    assert!(run(tabs.get_mut(b).unwrap(),Action::Close(ClosePolicy::RefuseDirty)).state.title.is_none());
+    let reopened=run(tabs.get_mut(b).unwrap(),Action::Open(pa));assert_eq!(preview::rgba(reopened.preview.unwrap()).unwrap(),pixels_a);
+    assert!(run(tabs.get_mut(b).unwrap(),Action::Close(ClosePolicy::RefuseDirty)).state.title.is_none());assert!(!run(tabs.get_mut(b).unwrap(),Action::Disconnect).state.connected);tabs.remove(b).unwrap();
+    let film=tabs.get_mut(f).unwrap();assert_eq!(run(film,Action::Command{id:"markers.add".into(),params:r#"{"frame":0,"name":"Independent film"}"#.into()}).state.dirty,Some(true));
+    assert_eq!(run(film,Action::SaveNew(root.join("tabs-film.fcproj"))).state.dirty,Some(false));assert!(run(film,Action::Close(ClosePolicy::RefuseDirty)).state.title.is_none());assert!(!run(film,Action::Disconnect).state.connected);tabs.remove(f).unwrap();
+    assert!(tabs.items().is_empty());
+    println!("MOSAIC_NATIVE_TABS_PASS three distinct worker PIDs, same-engine isolation, independent previews and save/reopen, path reservations, dirty guard and shutdown");
 }
