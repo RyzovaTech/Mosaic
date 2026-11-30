@@ -2,6 +2,7 @@ mod controller;
 mod preview;
 mod claims;
 mod tabs;
+mod photo;
 use claims::PathClaims;
 use tabs::{Tabs,TabId,MAX_TABS,MAX_PER_WORKSPACE};
 use controller::{Action,Controller,extension};
@@ -11,7 +12,7 @@ use std::{path::PathBuf,time::Duration};
 
 struct Pane{
     workspace:Workspace,controller:Option<Controller>,texture:Option<egui::TextureHandle>,
-    path:String,title:String,message:String,confirm_discard:bool,confirm_lost:bool,retiring:bool,
+    path:String,title:String,message:String,confirm_discard:bool,confirm_lost:bool,retiring:bool,photo:photo::PhotoUi,
 }
 impl Pane{
     fn submit(&mut self,a:Action){
@@ -23,7 +24,7 @@ impl Pane{
         let Some(c)=&mut self.controller else{return;};
         while let Some(e)=c.poll(){
             self.message=e.message;
-            self.texture=None;
+            self.texture=None;self.photo.cancel();
             if let Some(p)=e.preview{
                 match preview::rgba(p){
                     Ok((size,rgba))=>self.texture=Some(ctx.load_texture(format!("native-tab-{}",id.value()),egui::ColorImage::from_rgba_unmultiplied(size,&rgba),egui::TextureOptions::LINEAR)),
@@ -49,7 +50,7 @@ impl Mosaic{
         let controller=match Controller::with_claims(&self.worker_root,w,Duration::from_secs(60),self.claims.clone(),move||repaint.request_repaint()){
             Ok(c)=>c,Err(e)=>{self.quit_message=format!("Controller unavailable: {e}");return;}
         };
-        let pane=Pane{workspace:w,controller:Some(controller),texture:None,path:String::new(),title:format!("Untitled {}",w.name()),message:String::new(),confirm_discard:false,confirm_lost:false,retiring:false};
+        let pane=Pane{workspace:w,controller:Some(controller),texture:None,path:String::new(),title:format!("Untitled {}",w.name()),message:String::new(),confirm_discard:false,confirm_lost:false,retiring:false,photo:photo::PhotoUi::default()};
         if let Err(e)=self.tabs.add(w,pane){self.quit_message=e.into();}
     }
     fn poll_tabs(&mut self,ctx:&egui::Context){
@@ -86,7 +87,7 @@ impl Mosaic{
 }
 fn fixed_commands(w:Workspace)->&'static [(&'static str,&'static str,&'static str)]{
     match w{
-        Workspace::Photo=>&[("Add layer","layer.new.layer",r#"{"name":"Mosaic layer"}"#),("Fill blue","edit.fill",r##"{"color":"#336699"}"##)],
+        Workspace::Photo=>&[("Add layer","layer.new.layer",r#"{"name":"Mosaic layer"}"#)],
         Workspace::Vector=>&[("Add rectangle","shape.rectangle",r#"{"x":10,"y":10,"width":50,"height":40}"#),("Add ellipse","shape.ellipse",r#"{"x":15,"y":15,"width":35,"height":25}"#)],
         Workspace::Film=>&[("Add marker","markers.add",r#"{"frame":0,"name":"Mosaic marker"}"#)],
         Workspace::Effects=>&[("Add solid layer","layer.newSolid",r#"{"name":"Mosaic solid"}"#)],
@@ -100,7 +101,7 @@ impl eframe::App for Mosaic{
         self.poll_tabs(ctx);
         self.guard_quit(ctx);
         egui::TopBottomPanel::top("workspaces").show(ctx,|ui|{
-            ui.horizontal(|ui|{ui.heading("Mosaic");ui.label("Experimental native workspace · 2D.2");});
+            ui.horizontal(|ui|{ui.heading("Mosaic");ui.label("Experimental native workspace · 2D.3");});
             egui::ScrollArea::horizontal().id_salt("workspace-tabs").show(ui,|ui|{
                 ui.horizontal(|ui|{
                     for w in Workspace::ALL{
@@ -149,7 +150,9 @@ impl eframe::App for Mosaic{
         });
         if let Some(id)=focus{if let Some(w)=self.tabs.focus(id){self.active=w;}}
         if add{self.add_tab(ctx);}
-        let Some(id)=self.tabs.active(self.active) else{
+        let active_id=self.tabs.active(self.active);
+        for t in self.tabs.items_mut(){if Some(t.id)!=active_id{t.data.photo.cancel();}}
+        let Some(id)=active_id else{
             egui::CentralPanel::default().show(ctx,|ui|{ui.heading(format!("{} workspace",self.active.name()));ui.label("No native session tabs. Create a tab, then connect its engine.");});
             self.frame_smoke(ctx);return;
         };
@@ -183,6 +186,10 @@ impl eframe::App for Mosaic{
                 let enabled=idle&&live&&state.supports(Capability::Command)&&state.commands.iter().any(|s|s==id);
                 if ui.add_enabled(enabled,egui::Button::new(label)).clicked(){action=Some(Action::Command{id:id.into(),params:params.into()});}
             }
+            if p.workspace==Workspace::Photo{
+                let info=state.photo_info.as_deref().and_then(photo::parse_info);
+                if let Some(a)=p.photo.tools(ui,idle&&live,&state.commands,info.as_ref()){if action.is_none(){action=Some(a);}}
+            }
             ui.separator();ui.label("Other tools are not wired yet.");
             for tool in p.workspace.tools(){ui.add_enabled(false,egui::Button::new(*tool));}
         });
@@ -214,8 +221,13 @@ impl eframe::App for Mosaic{
             if let Some(t)=&p.texture{
                 let native=t.size_vec2();let available=ui.available_size().max(egui::vec2(1.0,1.0));
                 let scale=(available.x/native.x).min(available.y/native.y).min(4.0);
-                ui.label("Native engine preview · not an interactive full-resolution canvas yet");
-                ui.centered_and_justified(|ui|{ui.add(egui::Image::new((t.id(),native*scale)));});
+                if p.workspace==Workspace::Photo{
+                    let enabled=idle&&live&&state.commands.iter().any(|s|s=="paint.stroke")&&action.is_none()&&!p.confirm_discard&&!p.confirm_lost;
+                    if let Some(a)=p.photo.canvas(ui,t,enabled){action=Some(a);}
+                }else{
+                    ui.label("Native engine preview · not an interactive full-resolution canvas yet");
+                    ui.centered_and_justified(|ui|{ui.add(egui::Image::new((t.id(),native*scale)));});
+                }
             }else if live&&!state.supports(Capability::Preview){ui.label("This adapter does not expose a preview.");}
             else if live{ui.label("No current preview. Refresh after the engine operation.");}
         });

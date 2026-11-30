@@ -1,7 +1,7 @@
 name: Native adapter proofs
 on:
   push:
-    branches: [phase-2b5/engine-adapter-contract, phase-2c/bridge-foundation]
+    branches: [phase-2b5/engine-adapter-contract, phase-2c/bridge-foundation, phase-2d/photo-workspace]
   workflow_dispatch:
 permissions:
   contents: read

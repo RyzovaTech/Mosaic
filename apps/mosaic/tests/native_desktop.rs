@@ -2,6 +2,7 @@
 #[path="../src/controller.rs"] mod controller;
 #[path="../src/claims.rs"] mod claims;
 #[path="../src/tabs.rs"] mod tabs;
+#[path="../src/photo.rs"] mod photo;
 #[path="../src/preview.rs"] mod preview;
 use controller::{Action,Controller,Event};
 use mosaic_core::{Workspace,adapter::ClosePolicy};
@@ -90,4 +91,39 @@ fn native_multi_document_tabs(){
     assert_eq!(run(film,Action::SaveNew(root.join("tabs-film.fcproj"))).state.dirty,Some(false));assert!(run(film,Action::Close(ClosePolicy::RefuseDirty)).state.title.is_none());assert!(!run(film,Action::Disconnect).state.connected);tabs.remove(f).unwrap();
     assert!(tabs.items().is_empty());
     println!("MOSAIC_NATIVE_TABS_PASS three distinct worker PIDs, same-engine isolation, independent previews and save/reopen, path reservations, dirty guard and shutdown");
+}
+
+#[test]
+#[ignore="requires native Photo worker; dedicated CI runs explicitly"]
+fn native_photo_canvas_roundtrip(){
+    let root=PathBuf::from(std::env::var_os("MOSAIC_WORKER_DIR").expect("worker directory"));
+    let mut p=Controller::new(&root,Workspace::Photo,Duration::from_secs(30),||{}).unwrap();
+    assert!(run(&mut p,Action::Connect).state.connected);
+    assert!(run(&mut p,Action::Create("Interactive canvas".into())).state.title.is_some());
+    let edit=|id:&str,params:String|Action::Command{id:id.into(),params};
+    let e=run(&mut p,edit("image.imageSize",r#"{"width":128,"height":96,"resample":"bicubic"}"#.into()));
+    assert_eq!(preview::rgba(e.preview.unwrap()).unwrap().0,[128,96]);
+    let e=run(&mut p,edit("layer.new.layer",r#"{"name":"Canvas layer"}"#.into()));
+    let info=photo::parse_info(e.state.photo_info.as_deref().unwrap()).unwrap();
+    let layer=info.rows.iter().find(|l|l.name=="Canvas layer").unwrap().id;
+    let e=run(&mut p,edit("layer.select",format!("{{\"layer\":{layer}}}")));
+    assert!(photo::parse_info(e.state.photo_info.as_deref().unwrap()).unwrap().rows.iter().any(|r|r.id==layer&&r.active));
+    let before=preview::rgba(e.preview.unwrap()).unwrap();
+    let rect=eframe::egui::Rect::from_min_size(eframe::egui::pos2(20.0,30.0),eframe::egui::vec2(256.0,192.0));
+    let points=[eframe::egui::pos2(44.0,54.0),eframe::egui::pos2(148.0,126.0),eframe::egui::pos2(240.0,190.0)].map(|p|photo::image_point(rect,p,[128,96]).unwrap());
+    let stroke=photo::stroke_params(&points,12.0,[255,0,0],1.0,1.0,false).unwrap();
+    let e=run(&mut p,edit("paint.stroke",stroke));assert_eq!(e.state.dirty,Some(true));
+    let painted=preview::rgba(e.preview.unwrap()).unwrap();assert_ne!(before,painted);
+    let erased=run(&mut p,edit("paint.stroke",photo::stroke_params(&points,12.0,[0;3],1.0,1.0,true).unwrap()));
+    assert_ne!(preview::rgba(erased.preview.unwrap()).unwrap(),painted);
+    let undo=run(&mut p,edit("history.undo","{}".into()));assert_eq!(preview::rgba(undo.preview.unwrap()).unwrap(),painted);
+    let undo=run(&mut p,edit("history.undo","{}".into()));assert_eq!(preview::rgba(undo.preview.unwrap()).unwrap(),before);
+    let redo=run(&mut p,edit("history.redo","{}".into()));assert_eq!(preview::rgba(redo.preview.unwrap()).unwrap(),painted);
+    let path=root.join("photo-canvas.pcraft");
+    assert_eq!(run(&mut p,Action::SaveNew(path.clone())).state.dirty,Some(false));
+    assert!(run(&mut p,Action::Close(ClosePolicy::RefuseDirty)).state.title.is_none());
+    let reopened=run(&mut p,Action::Open(path));assert_eq!(preview::rgba(reopened.preview.unwrap()).unwrap(),painted);
+    assert!(run(&mut p,Action::Close(ClosePolicy::RefuseDirty)).state.title.is_none());
+    assert!(!run(&mut p,Action::Disconnect).state.connected);
+    println!("MOSAIC_PHOTO_CANVAS_PASS mapped pointer coordinates, native brush/eraser, layer selection, resize, undo/redo and persisted pixels");
 }
