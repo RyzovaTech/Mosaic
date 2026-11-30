@@ -3,6 +3,7 @@
 #[path="../src/claims.rs"] mod claims;
 #[path="../src/tabs.rs"] mod tabs;
 #[path="../src/photo.rs"] mod photo;
+#[path="../src/vector.rs"] mod vector;
 #[path="../src/preview.rs"] mod preview;
 use controller::{Action,Controller,Event};
 use mosaic_core::{Workspace,adapter::ClosePolicy};
@@ -126,4 +127,44 @@ fn native_photo_canvas_roundtrip(){
     assert!(run(&mut p,Action::Close(ClosePolicy::RefuseDirty)).state.title.is_none());
     assert!(!run(&mut p,Action::Disconnect).state.connected);
     println!("MOSAIC_PHOTO_CANVAS_PASS mapped pointer coordinates, native brush/eraser, layer selection, resize, undo/redo and persisted pixels");
+}
+
+#[test]
+#[ignore="requires native Vector worker; dedicated CI runs explicitly"]
+fn native_vector_canvas_roundtrip(){
+    let root=PathBuf::from(std::env::var_os("MOSAIC_WORKER_DIR").expect("worker directory"));
+    let mut p=Controller::new(&root,Workspace::Vector,Duration::from_secs(30),||{}).unwrap();
+    assert!(run(&mut p,Action::Connect).state.connected);
+    let e=run(&mut p,Action::Create("Interactive vector".into()));
+    let info=vector::parse(e.state.vector_info.as_deref().unwrap()).unwrap();
+    let before=preview::rgba(e.preview.unwrap()).unwrap();
+    let edit=|id:&str,params:String|Action::Command{id:id.into(),params};
+    let rect=eframe::egui::Rect::from_min_size(eframe::egui::pos2(10.0,20.0),eframe::egui::vec2(256.0,192.0));
+    let a=vector::board_point(rect,eframe::egui::pos2(30.0,40.0),info.board).unwrap();
+    let b=vector::board_point(rect,eframe::egui::pos2(110.0,100.0),info.board).unwrap();
+    let e=run(&mut p,edit("shape.rectangle",vector::shape_params(a,b).unwrap()));
+    let first=vector::parse(e.state.vector_info.as_deref().unwrap()).unwrap().rows[0].id;
+    assert_eq!(e.state.dirty,Some(true));
+    let e=run(&mut p,edit("select.set",format!("{{\"ids\":[{first}]}}")));
+    assert!(vector::parse(e.state.vector_info.as_deref().unwrap()).unwrap().rows.iter().any(|r|r.id==first&&r.selected));
+    let e=run(&mut p,edit("paint.setFill",r##"{"color":"#ff0000"}"##.into()));
+    let colored=preview::rgba(e.preview.unwrap()).unwrap();assert_ne!(before,colored);
+    let e=run(&mut p,edit("object.move",r#"{"dx":12,"dy":8}"#.into()));
+    let moved=preview::rgba(e.preview.unwrap()).unwrap();assert_ne!(colored,moved);
+    let e=run(&mut p,edit("edit.undo","{}".into()));assert_eq!(preview::rgba(e.preview.unwrap()).unwrap(),colored);
+    let e=run(&mut p,edit("edit.redo","{}".into()));assert_eq!(preview::rgba(e.preview.unwrap()).unwrap(),moved);
+    let e=run(&mut p,edit("object.rotate",r#"{"angle":15}"#.into()));let rotated=preview::rgba(e.preview.unwrap()).unwrap();assert_ne!(moved,rotated);
+    let e=run(&mut p,edit("object.scale",r#"{"sx":80,"sy":80}"#.into()));let scaled=preview::rgba(e.preview.unwrap()).unwrap();assert_ne!(rotated,scaled);
+    let e=run(&mut p,edit("paint.setStroke",r##"{"color":"#0000ff"}"##.into()));assert!(e.message.starts_with("Operation completed."));
+    let e=run(&mut p,edit("shape.ellipse",vector::shape_params([info.board[0]+65.0,info.board[1]+20.0],[info.board[0]+95.0,info.board[1]+50.0]).unwrap()));
+    assert_eq!(vector::parse(e.state.vector_info.as_deref().unwrap()).unwrap().total,2);
+    let final_pixels=preview::rgba(e.preview.unwrap()).unwrap();
+    let bad=run(&mut p,edit("object.scale",r#"{"sx":9999,"sy":9999}"#.into()));assert!(bad.message.contains("InvalidInput"));assert_eq!(preview::rgba(bad.preview.unwrap()).unwrap(),final_pixels);
+    let path=root.join("vector-canvas.vectorcraft");
+    assert_eq!(run(&mut p,Action::SaveNew(path.clone())).state.dirty,Some(false));
+    assert!(run(&mut p,Action::Close(ClosePolicy::RefuseDirty)).state.title.is_none());
+    let e=run(&mut p,Action::Open(path));assert_eq!(preview::rgba(e.preview.unwrap()).unwrap(),final_pixels);
+    assert_eq!(vector::parse(e.state.vector_info.as_deref().unwrap()).unwrap().total,2);
+    assert!(run(&mut p,Action::Close(ClosePolicy::RefuseDirty)).state.title.is_none());assert!(!run(&mut p,Action::Disconnect).state.connected);
+    println!("MOSAIC_VECTOR_CANVAS_PASS first-artboard mapping, native paths, paint, transforms, history and persisted pixels");
 }
