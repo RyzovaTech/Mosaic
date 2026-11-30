@@ -1,7 +1,7 @@
 name: Mosaic desktop runtime
 on:
   push:
-    branches: [phase-2d/ui-runtime, phase-2d/native-tabs]
+    branches: [phase-2d/ui-runtime, phase-2d/native-tabs, phase-2d/photo-workspace]
   workflow_dispatch:
 permissions:
   contents: read
@@ -42,6 +42,7 @@ jobs:
           bash scripts/build-native-worker.sh filmcraft "$scratch"
           cargo +1.100.0 test --locked -p mosaic --test native_desktop native_desktop_controller_roundtrip -- --ignored --exact --nocapture
           cargo +1.100.0 test --locked -p mosaic --test native_desktop native_multi_document_tabs -- --ignored --exact --nocapture
+          cargo +1.100.0 test --locked -p mosaic --test native_desktop native_photo_canvas_roundtrip -- --ignored --exact --nocapture
           cargo +1.100.0 build --locked -p mosaic
           RUST_BACKTRACE=1 timeout 45s xvfb-run -a target/debug/mosaic --ci-frame-smoke 2>&1 | tee "$scratch/frame.log"
           grep -q MOSAIC_DESKTOP_FRAME_PASS "$scratch/frame.log"

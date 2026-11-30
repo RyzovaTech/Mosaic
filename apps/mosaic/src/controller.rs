@@ -19,7 +19,7 @@ pub enum Action{
 pub struct State{
     pub connected:bool,pub capabilities:Vec<Capability>,pub commands:Vec<String>,
     pub title:Option<String>,pub saved:Option<PathBuf>,pub dirty:Option<bool>,pub lost:bool,
-    pub pid:Option<u32>,pub incarnation:Option<u64>,
+    pub pid:Option<u32>,pub incarnation:Option<u64>,pub photo_info:Option<String>,
 }
 impl State{pub fn supports(&self,c:Capability)->bool{self.connected&&self.capabilities.contains(&c)}}
 pub struct Event{pub state:State,pub preview:Option<Preview>,pub message:String,pub completed:bool}
@@ -46,7 +46,7 @@ impl Session{
     fn require(&self,c:Capability)->R<()>{if self.state.supports(c){Ok(())}else{Err(Failure::Local("This operation is not supported by the connected adapter."))}}
     fn empty(&self)->R<()>{if self.state.title.is_none(){Ok(())}else{Err(Failure::Local("Close the existing document first."))}}
     fn lose(&mut self){
-        self.worker.take();self.lease.take();self.doc=None;self.state.connected=false;self.state.pid=None;self.state.incarnation=None;
+        self.worker.take();self.lease.take();self.doc=None;self.state.connected=false;self.state.pid=None;self.state.incarnation=None;self.state.photo_info=None;
         self.state.capabilities.clear();self.state.commands.clear();self.state.dirty=None;
         self.state.lost=self.state.title.is_some();
     }
@@ -101,7 +101,7 @@ impl Session{
                 self.require(Capability::Close)?;
                 let d=self.document()?;
                 Self::done(self.request(Operation::Close{document:d,policy})?)?;
-                self.doc=None;self.lease.take();self.state.title=None;self.state.saved=None;self.state.dirty=None;
+                self.doc=None;self.lease.take();self.state.photo_info=None;self.state.title=None;self.state.saved=None;self.state.dirty=None;
             }
             Action::Disconnect=>{
                 self.empty()?;
@@ -124,6 +124,14 @@ impl Session{
                 Ok(Payload::Dirty(v))=>self.state.dirty=Some(v),
                 Ok(_)=>{self.lose();return (None,"Invalid dirty-state reply. Worker stopped.".into());}
                 Err(e)=>{warning=e.message();if e.fatal(){self.lose();return (None,warning);}}
+            }
+        }
+        self.state.photo_info=None;
+        if self.kind==EngineKind::Photo&&self.state.commands.iter().any(|s|s=="mosaic.photo.inspect"){
+            match self.request(Operation::Command{document:d,id:"mosaic.photo.inspect".into(),params:"{}".into()}){
+                Ok(Payload::Command(s))=>self.state.photo_info=Some(s),
+                Ok(_)=>{self.lose();return (None,"Unexpected layer state reply. Worker stopped.".into());}
+                Err(e)=>{warning.push_str(&format!(" Layer state: {}",e.message()));if e.fatal(){self.lose();return (None,warning);}}
             }
         }
         if !self.state.supports(Capability::Preview){return (None,warning);}
@@ -187,7 +195,7 @@ impl Controller{
             Ok(e)=>{if e.completed{self.busy=false;}self.state=e.state.clone();Some(e)}
             Err(TryRecvError::Empty)=>None,
             Err(TryRecvError::Disconnected) if self.busy||self.state.connected=>{
-                self.dead=true;self.busy=false;self.state.connected=false;self.state.pid=None;self.state.incarnation=None;self.state.lost=self.state.title.is_some();self.state.dirty=None;self.state.capabilities.clear();self.state.commands.clear();
+                self.dead=true;self.busy=false;self.state.connected=false;self.state.pid=None;self.state.incarnation=None;self.state.photo_info=None;self.state.lost=self.state.title.is_some();self.state.dirty=None;self.state.capabilities.clear();self.state.commands.clear();
                 Some(Event{state:self.state.clone(),preview:None,message:"Workspace controller stopped; restart Mosaic to reconnect.".into(),completed:true})
             }
             Err(TryRecvError::Disconnected)=>{self.dead=true;None},
