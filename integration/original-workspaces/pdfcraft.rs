@@ -6,6 +6,18 @@ impl NativeEditor for Editor{
     const WORKSPACE:Workspace=Workspace::Pdf;
     const NAME:&'static str="pdfcraft";
     fn new(c:&Context,_:&Path)->Self{
+        // Install the pinned upstream UI contract before the first native pass.
+        // The original app supplies FrameInput.commands in prepare_raw_input.
+        use craft::host::target::{Backend,ShellInfo};
+        use craft::ui::{InstallSpec,shell::embed};
+        use craft::window::system::SystemWindows;
+        use std::sync::Arc;
+        let wake=c.clone();
+        let system=craft::ui::runtime::env::SystemReader::start(move||wake.request_repaint());
+        let spec=InstallSpec::new(ShellInfo::default().backend(Backend::from_env()),Arc::new(SystemWindows))
+            .system(system).app_id("mosaic-pdf-proof");
+        embed::install(c,spec,&pdfcraft_ui_egui::fonts::ui_fonts(pdfcraft_ui_egui::i18n::Lang::EN))
+            .expect("original PDF UI runtime");
         let mut a=PdfCraftApp::new(c);a.update_check_at_start=false;a.session.set_javascript(false);
         let bytes=a.session.create_blank(128.0,96.0,1).unwrap();
         a.open_bytes(c,"Mosaic fixture.pdf",None,bytes.as_ref().clone()).unwrap();
