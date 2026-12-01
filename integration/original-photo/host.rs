@@ -6,9 +6,16 @@ use photocraft_engine::Session;
 use photocraft_ui_egui::{PhotocraftApp,Services};
 use serde_json::json;
 use std::path::Path;
+#[path="mosaic_chrome/workspace.rs"] mod workspace;
+use workspace::Workspace;
+#[path="mosaic_chrome/chrome.rs"] mod chrome;
+use chrome::{Chrome,Page,NativeDocument,Snapshot,CloseState};
 
 struct OriginalPhotoHost{
     editor:Box<PhotocraftApp>,
+    chrome:Chrome,
+    chooser:bool,
+    workspace_message:String,
     close_refused:bool,
     frames:usize,
     smoke:bool,
@@ -23,7 +30,54 @@ impl OriginalPhotoHost{
         // external control listener is installed by this proof.
         let mut editor=PhotocraftApp::with_context(ctx.clone(),session,Services::default());
         editor.run("file.new",json!({"name":"Mosaic host proof","width":64,"height":64,"background":"white"})).expect("native fixture");
-        Self{editor,close_refused:false,frames:0,smoke,smoke_done:false}
+        let mut chrome=Chrome::new(&[Workspace::Photo]);
+        chrome.open(Workspace::Photo).expect("available original editor");
+        Self{editor,chrome,chooser:false,workspace_message:String::new(),close_refused:false,frames:0,smoke,smoke_done:false}
+    }
+    fn photo_visible(&self)->bool{self.chrome.active()==Page::Editor(Workspace::Photo)}
+    fn snapshot(&self)->Option<Snapshot>{
+        let docs=self.editor.session.documents().iter().map(|d|NativeDocument{id:d.doc.id.0,title:d.doc.name.clone(),dirty:d.is_dirty()}).collect();
+        Snapshot::new(docs,self.editor.session.active().map(|d|d.doc.id.0))
+    }
+    fn close_workspace(&mut self){
+        // This experiment has no certified job-idle seam. Until R.4 audits that seam,
+        // never claim an empty session can be destroyed. Nonempty and unknown refuse.
+        let state=match self.snapshot(){Some(s) if !s.documents().is_empty()=>CloseState::DocumentsPresent,_=>CloseState::Unknown};
+        if let Err(e)=self.chrome.close(Workspace::Photo,state){self.workspace_message=format!("Workspace close refused: {e:?}. Close native documents first; host shutdown integration is pending.");}
+    }
+    fn navigation(&mut self,ui:&mut Ui){
+        let mut page=None;let mut close=false;let mut open=None;
+        ui.horizontal(|ui|{
+            ui.heading("Mosaic");
+            ui.separator();
+            if ui.selectable_label(self.chrome.active()==Page::Home,"Mosaic Home").clicked(){page=Some(Page::Home);}
+            for &w in self.chrome.open_tabs(){
+                let label=format!("{} workspace",w.name());
+                if ui.selectable_label(self.chrome.active()==Page::Editor(w),label).clicked(){page=Some(Page::Editor(w));}
+                if w==Workspace::Photo&&ui.button("Close Photo workspace").clicked(){close=true;}
+            }
+            if ui.button("+ Workspace").clicked(){self.chooser=!self.chooser;}
+        });
+        if let Some(page)=page{self.chrome.focus(page).expect("open workspace");self.chooser=false;self.workspace_message.clear();}
+        if close{self.close_workspace();}
+        if self.chooser{
+            ui.horizontal_wrapped(|ui|{
+                for w in Workspace::ALL{
+                    let available=self.chrome.available(w);
+                    let label=if available{w.name().to_owned()}else{format!("{} (not integrated)",w.name())};
+                    if ui.add_enabled(available,egui::Button::new(label)).clicked(){open=Some(w);}
+                }
+            });
+        }
+        if let Some(w)=open{self.chrome.open(w).expect("available workspace");self.chooser=false;}
+        if let Some(s)=self.snapshot(){
+            ui.horizontal(|ui|{
+                ui.label(format!("{} native Photo documents",s.documents().len()));
+                if s.dirty(){ui.label("Unsaved changes");}
+            });
+        }else{ui.label("Native document state unavailable");}
+        if !self.workspace_message.is_empty(){ui.label(&self.workspace_message);}
+    
     }
     fn dirty(&self)->bool{self.editor.session.documents().iter().any(|d|d.is_dirty())}
     fn request_close(&mut self,ctx:&Context){
@@ -62,34 +116,41 @@ impl OriginalPhotoHost{
 }
 impl App for OriginalPhotoHost{
     fn raw_input_hook(&mut self,ctx:&Context,raw:&mut RawInput){
-        self.editor.raw_input_hook(ctx,raw);
+        if self.photo_visible(){self.editor.raw_input_hook(ctx,raw);}
     }
     fn logic(&mut self,ctx:&Context,frame:&mut Frame){
         self.guard_native_close(ctx);
-        self.editor.logic(ctx,frame);
+        if self.photo_visible(){self.editor.logic(ctx,frame);}
         self.guard_native_close(ctx);
     }
     fn ui(&mut self,ui:&mut Ui,frame:&mut Frame){
         let ctx=ui.ctx().clone();
         // The host owns navigation; every original editor control is drawn by the
         // upstream App, in the same window and with its authoritative Session.
-        ui.horizontal(|ui|{
-            ui.heading("Mosaic");
-            ui.separator();
-            ui.label("Photo workspace — original frontend proof");
-            if ui.button("Close Mosaic proof").clicked(){self.request_close(&ctx);}
-        });
+        self.navigation(ui);
+        if ui.button("Close Mosaic proof").clicked(){self.request_close(&ctx);}
         if self.close_refused{ui.label("Host close refused: unsaved native document.");}
         ui.separator();
-        ui.scope(|editor_ui|{self.editor.ui(editor_ui,frame);});
+        if self.photo_visible(){
+            // Reuse the native document strip as sub-tabs; never create a second copy.
+            ui.scope(|editor_ui|{self.editor.ui(editor_ui,frame);});
+        }else{
+            ui.heading("Mosaic Home");
+            ui.label("Your creative workspaces. Select Photo above to return to its existing native documents.");
+            ui.label("Original frontend integration experiment — other editors are not loaded.");
+        }
         self.guard_native_close(&ctx);
         self.frames+=1;
         if self.smoke&&!self.smoke_done{
+            if self.frames==2{self.chrome.focus(Page::Home).unwrap();}
+            if self.frames==4{self.chrome.focus(Page::Editor(Workspace::Photo)).unwrap();}
             if self.frames>=8{
+                assert!(self.photo_visible());assert_eq!(self.snapshot().unwrap().documents().len(),1);
                 let dir=std::env::var_os("MOSAIC_PROOF_DIR").expect("private proof directory");
                 self.save_reopen_fixture(&std::path::PathBuf::from(dir).join("window-roundtrip.pcraft"));
                 self.smoke_done=true;
                 println!("MOSAIC_ORIGINAL_PHOTO_WINDOW_PASS original frontend drawn in host window; native fixture roundtrip");
+                println!("MOSAIC_NATIVE_SHELL_WINDOW_PASS Home and Photo in the same native host");
                 self.request_close(&ctx);
             }else{ctx.request_repaint();}
         }
@@ -143,5 +204,56 @@ mod tests{
         assert_eq!(h.state().editor.session.documents().len(),1);
         assert!(h.query_all_by_label_contains("Create a new layer").next().is_some());
         println!("MOSAIC_ORIGINAL_PHOTO_GESTURE_PASS original Layers panel click, shared Session, dirty refusal, native pixel persistence");
+    }
+}
+
+#[cfg(test)]
+mod shell_tests{
+    use super::*;
+    use egui_kittest::{Harness,kittest::{Queryable,NodeT}};
+    #[test]
+    fn native_workspace_and_document_switching(){
+        let mut h=Harness::builder().with_size(egui::vec2(1440.0,900.0)).with_max_steps(64)
+            .build_eframe(|cc|OriginalPhotoHost::new(&cc.egui_ctx,false));
+        h.run_steps(6);
+        let first=h.state().snapshot().unwrap().active().unwrap();
+        h.state_mut().editor.run("layer.new.layer",json!({"name":"First document layer"})).unwrap();
+        h.state_mut().editor.run("edit.fill",json!({"color":"#336699"})).unwrap();
+        let pixels_first=h.state().pixels();
+        h.state_mut().editor.run("file.new",json!({"name":"Mosaic native second","width":64,"height":64,"background":"white"})).unwrap();
+        h.run_steps(6);
+        let second=h.state().snapshot().unwrap().active().unwrap();assert_ne!(first,second);
+        assert_eq!(h.state().snapshot().unwrap().documents().len(),2);
+        let pixels_second=h.state().pixels();assert_ne!(pixels_first,pixels_second);
+        {
+            // The original Tab contains its own Close button with the same title.
+            // Match the native accessibility Tab role, not its child Button.
+            let mut matches=h.query_all_by_label_contains("Mosaic host proof @").filter(|n|n.accesskit_node().role()==egui::accesskit::Role::Tab);
+            let tab=matches.next().expect("original first document sub-tab");
+            assert!(matches.next().is_none(),"unique native document tab");tab.click();
+        }
+        h.run_steps(6);
+        assert_eq!(h.state().snapshot().unwrap().active(),Some(first));assert_eq!(h.state().pixels(),pixels_first);
+        h.get_by_label("Close Photo workspace").click();h.run_steps(3);
+        assert!(h.state().workspace_message.contains("DocumentsPresent"));assert!(h.state().photo_visible());
+        h.get_by_label("Mosaic Home").click();h.run_steps(4);
+        assert_eq!(h.state().chrome.active(),Page::Home);
+        assert!(h.query_all_by_label_contains("Create a new layer").next().is_none(),"hidden editor not painted");
+        assert_eq!(h.state().snapshot().unwrap().active(),Some(first));
+        assert_eq!(h.state().snapshot().unwrap().documents().len(),2);assert!(h.state().snapshot().unwrap().dirty());
+        h.get_by_label("Photo workspace").click();h.run_steps(6);
+        assert!(h.state().photo_visible());
+        assert_eq!(h.state().snapshot().unwrap().active(),Some(first));assert_eq!(h.state().pixels(),pixels_first);
+        {
+            // The original Tab contains its own Close button with the same title.
+            // Match the native accessibility Tab role, not its child Button.
+            let mut matches=h.query_all_by_label_contains("Mosaic native second @").filter(|n|n.accesskit_node().role()==egui::accesskit::Role::Tab);
+            let tab=matches.next().expect("original second document sub-tab");
+            assert!(matches.next().is_none(),"unique native document tab");tab.click();
+        }
+        h.run_steps(6);
+        assert_eq!(h.state().snapshot().unwrap().active(),Some(second));assert_eq!(h.state().pixels(),pixels_second);
+        assert!(h.query_all_by_label_contains("Create a new layer").next().is_some());
+        println!("MOSAIC_NATIVE_SHELL_TABS_PASS host navigation, original native sub-tabs, two independent documents, preserved state and close refusal");
     }
 }

@@ -1,7 +1,7 @@
 name: Original Photo frontend host proof
 on:
   push:
-    branches: [phase-2d-reuse/photo-host-proof]
+    branches: [phase-2d-reuse/photo-host-proof, phase-2d-reuse/native-shell]
   workflow_dispatch:
 permissions:
   contents: read

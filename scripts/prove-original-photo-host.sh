@@ -7,16 +7,20 @@ scratch="$(mktemp -d "$RUNNER_TEMP/mosaic-original-ui.XXXXXX")"
 chmod 700 "$scratch"
 example=apps/photocraft/examples
 entry="$example/mosaic_original_ui_host.rs"
-test ! -e "$entry"
+contract="$example/mosaic_chrome"
+test ! -e "$entry" && test ! -e "$contract"
 created=0
 if [[ ! -d "$example" ]]; then mkdir "$example"; created=1; fi
 cleanup() {
   rm -f -- "$entry"
+  rm -rf -- "$contract"
   if [[ "$created" == 1 ]]; then rmdir "$example"; fi
   rm -rf -- "$scratch"
 }
 trap cleanup EXIT
 cp "$root/integration/original-photo/host.rs" "$entry"
+mkdir "$contract"
+cp "$root/crates/mosaic-core/src/workspace.rs" "$root/crates/mosaic-core/src/chrome.rs" "$contract/"
 export CARGO_TARGET_DIR="$scratch/target"
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=2
 export PHOTOCRAFT_NO_PRINT=1
@@ -40,9 +44,12 @@ export XDG_STATE_HOME="$scratch/profile/state" TMPDIR="$scratch/profile/tmp"
 export MOSAIC_PROOF_DIR="$scratch/proof"
 timeout 180s xvfb-run -a cargo +1.100.0 test --locked --offline -p photocraft --example mosaic_original_ui_host tests::original_panel_gesture_edits_hosted_session -- --exact --nocapture 2>&1 | tee "$scratch/gesture.log"
 grep -q MOSAIC_ORIGINAL_PHOTO_GESTURE_PASS "$scratch/gesture.log"
+timeout 180s xvfb-run -a cargo +1.100.0 test --locked --offline -p photocraft --example mosaic_original_ui_host shell_tests::native_workspace_and_document_switching -- --exact --nocapture 2>&1 | tee "$scratch/tabs.log"
+grep -q MOSAIC_NATIVE_SHELL_TABS_PASS "$scratch/tabs.log"
 timeout 90s xvfb-run -a "$CARGO_TARGET_DIR/debug/examples/mosaic_original_ui_host" --private-proof-window 2>&1 | tee "$scratch/window.log"
 grep -q MOSAIC_ORIGINAL_PHOTO_WINDOW_PASS "$scratch/window.log"
 grep -q MOSAIC_ORIGINAL_PHOTO_EXIT_PASS "$scratch/window.log"
+grep -q MOSAIC_NATIVE_SHELL_WINDOW_PASS "$scratch/window.log"
 cleanup
 trap - EXIT
 git -C "$root" diff --exit-code -- apps/photocraft
