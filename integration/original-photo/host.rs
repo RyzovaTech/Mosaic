@@ -10,10 +10,14 @@ use std::path::Path;
 use workspace::Workspace;
 #[path="mosaic_chrome/chrome.rs"] mod chrome;
 use chrome::{Chrome,Page,NativeDocument,Snapshot,CloseState};
+#[path="mosaic_chrome/surface.rs"] mod surface;
+use surface::{SurfaceRegistry,SurfaceId,Extent};
 
 struct OriginalPhotoHost{
     editor:Box<PhotocraftApp>,
     chrome:Chrome,
+    surface:SurfaceRegistry,
+    surface_id:SurfaceId,
     chooser:bool,
     workspace_message:String,
     close_refused:bool,
@@ -32,7 +36,9 @@ impl OriginalPhotoHost{
         editor.run("file.new",json!({"name":"Mosaic host proof","width":64,"height":64,"background":"white"})).expect("native fixture");
         let mut chrome=Chrome::new(&[Workspace::Photo]);
         chrome.open(Workspace::Photo).expect("available original editor");
-        Self{editor,chrome,chooser:false,workspace_message:String::new(),close_refused:false,frames:0,smoke,smoke_done:false}
+        let mut surface=SurfaceRegistry::default();
+        let surface_id=surface.attach(Workspace::Photo,Extent{width:1440,height:900}).unwrap();surface.focus(Some(surface_id)).unwrap();
+        Self{editor,chrome,surface,surface_id,chooser:false,workspace_message:String::new(),close_refused:false,frames:0,smoke,smoke_done:false}
     }
     fn photo_visible(&self)->bool{self.chrome.active()==Page::Editor(Workspace::Photo)}
     fn snapshot(&self)->Option<Snapshot>{
@@ -70,6 +76,7 @@ impl OriginalPhotoHost{
             });
         }
         if let Some(w)=open{self.chrome.open(w).expect("available workspace");self.chooser=false;}
+        self.surface.focus(if self.photo_visible(){Some(self.surface_id)}else{None}).expect("attached native surface");
         if let Some(s)=self.snapshot(){
             ui.horizontal(|ui|{
                 ui.label(format!("{} native Photo documents",s.documents().len()));
@@ -116,7 +123,7 @@ impl OriginalPhotoHost{
 }
 impl App for OriginalPhotoHost{
     fn raw_input_hook(&mut self,ctx:&Context,raw:&mut RawInput){
-        if self.photo_visible(){self.editor.raw_input_hook(ctx,raw);}
+        if self.photo_visible()&&self.surface.accepts_input(self.surface_id).is_ok(){self.editor.raw_input_hook(ctx,raw);}
     }
     fn logic(&mut self,ctx:&Context,frame:&mut Frame){
         self.guard_native_close(ctx);
@@ -157,6 +164,7 @@ impl App for OriginalPhotoHost{
     }
     fn on_exit(&mut self){
         self.editor.on_exit();
+        self.surface.detach(self.surface_id).expect("native host exited");
         if self.smoke{assert!(self.smoke_done);println!("MOSAIC_ORIGINAL_PHOTO_EXIT_PASS");}
     }
 }

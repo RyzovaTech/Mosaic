@@ -20,7 +20,7 @@ cleanup() {
 trap cleanup EXIT
 cp "$root/integration/original-photo/host.rs" "$entry"
 mkdir "$contract"
-cp "$root/crates/mosaic-core/src/workspace.rs" "$root/crates/mosaic-core/src/chrome.rs" "$contract/"
+cp "$root/crates/mosaic-core/src/workspace.rs" "$root/crates/mosaic-core/src/chrome.rs" "$root/crates/mosaic-core/src/surface.rs" "$contract/"
 export CARGO_TARGET_DIR="$scratch/target"
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=2
 export PHOTOCRAFT_NO_PRINT=1
