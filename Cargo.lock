@@ -1758,6 +1758,8 @@ dependencies = [
  "eframe",
  "image",
  "mosaic-core",
+ "raw-window-handle",
+ "x11rb",
 ]
 
 [[package]]

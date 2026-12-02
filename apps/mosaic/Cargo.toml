@@ -1,5 +1,6 @@
 [package]
 name = "mosaic"
+default-run = "mosaic"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,3 +9,7 @@ rust-version.workspace = true
 mosaic-core = { path = "../../crates/mosaic-core" }
 eframe = "=0.31.1"
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle = "=0.6.2"
+x11rb = "=0.13.2"
