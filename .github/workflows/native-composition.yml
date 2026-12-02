@@ -1,0 +1,33 @@
+name: R12 native composition candidate
+on:
+  push:
+    branches: [phase-r12/native-composition-spike]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  photo-film-native-composition:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      CARGO_NET_RETRY: '3'
+      RUST_BACKTRACE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native dependencies and private virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev libgl1-mesa-dev libegl1-mesa-dev libgtk-3-dev libasound2-dev libdbus-1-dev libvulkan1 mesa-vulkan-drivers qpdf poppler-utils clang cmake ffmpeg fonts-dejavu-core xvfb xauth python3-xlib
+          xvfb-run -a true
+      - run: rustup toolchain install 1.100.0 --profile minimal
+      - name: Static source and script preflight
+        run: |
+          python3 scripts/audit_frontends.py
+          bash -n scripts/prove-native-composition.sh
+          /usr/bin/python3 -m py_compile integration/native-composition/host.py
+      - name: Independently build and compose original Photo and Film surfaces
+        run: bash scripts/prove-native-composition.sh
+      - name: Recheck original source integrity
+        run: python3 scripts/audit_frontends.py
