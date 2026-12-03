@@ -22,6 +22,10 @@ impl NativeEditor for Editor{
         let info=self.0.session.execute("sequence.inspect",json!({})).unwrap();
         assert!(info.to_string().contains("Mosaic composition marker"),"native marker survives switching");
     }
+    fn gesture(&mut self)->&'static str{
+        let info=self.0.session.execute("sequence.inspect",json!({})).expect("active original Film sequence");
+        if info.to_string().contains("Mosaic composition marker"){"redo"}else{"undo"}
+    }
     fn verify_fixture(&mut self,_:&Context,dir:&Path){
         let s=&mut self.0.session;
         let info=s.execute("sequence.inspect",json!({})).unwrap();assert!(info.to_string().contains("Mosaic composition marker"));

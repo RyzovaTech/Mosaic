@@ -150,7 +150,20 @@ def main():
                 wait(resized,"native resize")
                 topology("photocraft");print("MOSAIC_R12_RESIZE_PASS",flush=True)
             select(name)
-            if name=="filmcraft":require(ask("state")[-2:]==["1","1"],"Film marker state")
+            if name=="filmcraft":
+                for turn in range(3):
+                    for editor in ("photocraft","filmcraft"):
+                        select(editor)
+                        require(ask("state")[-2:]==["1","1"],f"{editor} dirty state after switch {turn+1}")
+                        require(ask("probe")[0]=="redo",f"{editor} original content before undo")
+                        # Trigger the originals' Edit commands through XTEST, never fixture IPC.
+                        chord("Control_L","z")
+                        wait(lambda:ask("probe")[0]=="undo",f"{editor} native Undo after switch",seconds=20)
+                        chord("Control_L","Shift_L","z")
+                        wait(lambda:ask("probe")[0]=="redo",f"{editor} native Redo after switch",seconds=20)
+                        require(ask("state")[-2:]==["1","1"],f"{editor} original content restored")
+                        topology(editor)
+                print("MOSAIC_R12_PHOTO_FILM_SWITCH_COMMANDS_PASS",flush=True)
             finish(name)
             wait(lambda:status()[0]=="photocraft","return to Photo")
             time.sleep(.2);topology("photocraft")
