@@ -4,11 +4,14 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 scratch="$(mktemp -d "$RUNNER_TEMP/mosaic-r12-batch.XXXXXX")"
 chmod 700 "$scratch"
 trap 'rm -rf -- "$scratch"' EXIT
-mkdir "$scratch/bins" "$scratch/runtime"
+mkdir "$scratch/bins" "$scratch/runtime" "$scratch/preflight"
 cd "$root"
 CARGO_TARGET_DIR="$scratch/root-target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo +1.100.0 build --locked -p mosaic --bin mosaic-native-composition
 cp "$scratch/root-target/debug/mosaic-native-composition" "$scratch/host"
 rm -rf "$scratch/root-target"
+export MOSAIC_PRIVATE_XVFB=1 WGPU_BACKEND=vulkan
+timeout 120s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/preflight" --chooser-only 2>&1 | tee "$scratch/preflight.log"
+grep -Fx MOSAIC_R12_NATIVE_CHOOSER_PREFLIGHT_PASS "$scratch/preflight.log"
 build_peer() (
   engine="$1"
   cd "$root/apps/$engine"
@@ -57,7 +60,6 @@ for engine in photocraft filmcraft vectorcraft effectcraft lightcraft designcraf
   echo "MOSAIC_R12_LOCKED_PEER_BUILD_PASS $engine"
 done
 git diff --exit-code -- apps/photocraft apps/filmcraft apps/vectorcraft apps/effectcraft apps/lightcraft apps/designcraft apps/pdfcraft Cargo.lock
-export MOSAIC_PRIVATE_XVFB=1 WGPU_BACKEND=vulkan
 timeout 900s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/runtime" 2>&1 | tee "$scratch/result.log"
 for engine in photocraft filmcraft vectorcraft effectcraft lightcraft designcraft pdfcraft; do
   grep -Fx "MOSAIC_R12_WORKSPACE_PASS $engine" "$scratch/result.log"

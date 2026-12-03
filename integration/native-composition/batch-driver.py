@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real Rust Mosaic shell on an isolated Xvfb display."""
-import os,pathlib,subprocess,sys,time
+import argparse,os,pathlib,subprocess,time
 from Xlib import X,XK,display
 from Xlib.ext import xtest
 
@@ -12,7 +12,13 @@ def publish(path,value):
 
 def main():
     require(os.environ.get("MOSAIC_PRIVATE_XVFB")=="1","private display required")
-    shell,bins,base=map(lambda x:pathlib.Path(x).resolve(strict=True),sys.argv[1:])
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("shell",type=pathlib.Path)
+    parser.add_argument("bins",type=pathlib.Path)
+    parser.add_argument("base",type=pathlib.Path)
+    parser.add_argument("--chooser-only",action="store_true")
+    args=parser.parse_args()
+    shell,bins,base=(path.resolve(strict=True) for path in (args.shell,args.bins,args.base))
     profile=base/"host-profile";profile.mkdir()
     env=dict(os.environ,MOSAIC_BATCH_DIR=str(base),MOSAIC_PEER_BIN_DIR=str(bins),HOME=str(profile))
     env.pop("WAYLAND_DISPLAY",None)
@@ -43,12 +49,12 @@ def main():
             fields=read("reply").split()
             return fields[1:] if fields and int(fields[0])==seq else None
         return wait(reply,op,seconds=90,allow_exit=allow_exit)
+    def layout_position(name):
+        for line in read("layout").splitlines():
+            key,x,y=line.split()
+            if key==name:return int(x),int(y)
     def click(name):
-        def lookup():
-            for line in read("layout").splitlines():
-                key,x,y=line.split()
-                if key==name:return int(x),int(y)
-        x,y=wait(lookup,name)
+        x,y=wait(lambda:layout_position(name),name)
         g=host.get_geometry()
         xtest.fake_input(d,X.MotionNotify,x=g.x+x,y=g.y+y)
         xtest.fake_input(d,X.ButtonPress,1);xtest.fake_input(d,X.ButtonRelease,1);d.sync()
@@ -70,8 +76,12 @@ def main():
         click("home" if name=="home" else "tab_"+name)
         wait(lambda:status()[0]==name,"selected "+name)
         time.sleep(.2);topology(name)
-    def open_editor(name):
+    def open_chooser(name):
+        wait(lambda:host.get_attributes().map_state==X.IsViewable,"viewable Rust host")
         click("plus")
+        wait(lambda:layout_position("open_"+name),"chooser layout after + Workspace click")
+    def open_editor(name):
+        open_chooser(name)
         click("open_"+name)
         wait(lambda:status()[0]==name and status()[1].get(name,(0,0,0))[2]==1,"open "+name,seconds=110)
         time.sleep(.3);topology(name)
@@ -99,6 +109,20 @@ def main():
     try:
         host=d.create_resource_object("window",int(wait(lambda:read("root"),"Rust root handle")))
         wait(lambda:bool(read("layout")),"Rust host layout")
+        if args.chooser_only:
+            wait(lambda:host.get_attributes().map_state==X.IsViewable,"viewable Rust host")
+            topology("home")
+            open_chooser("photocraft")
+            expected=("photocraft","vectorcraft","filmcraft","effectcraft","lightcraft","designcraft","pdfcraft")
+            require(all(layout_position("open_"+name) is not None for name in expected),
+                    "chooser did not expose all seven workspace buttons")
+            require(status()==("home",{}),"chooser preflight unexpectedly opened an editor")
+            click("plus")
+            wait(lambda:layout_position("open_photocraft") is None,"chooser close after + Workspace click")
+            require(ask("quit",allow_exit=True)==["quit"],"host quit ack")
+            require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","clean root exit")
+            print("MOSAIC_R12_NATIVE_CHOOSER_PREFLIGHT_PASS",flush=True)
+            return
         open_editor("photocraft");pointer_and_keys("photocraft")
         require(ask("edit")[-2:]==["1","1"],"Photo dirty fixture")
         require(ask("close")[0]=="refused","Photo dirty close")
@@ -136,6 +160,19 @@ def main():
         require(ask("quit",allow_exit=True)==["quit"],"host quit ack")
         require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","clean root exit")
         print("MOSAIC_R12_SEVEN_IN_ONE_RUST_SHELL_PASS",flush=True)
+    except Exception:
+        # Collect bounded evidence before termination destroys the X11 window.
+        print(f"--- layout ---\n{read('layout')[-4096:]}--- status ---\n{read('status')[-4096:]}",flush=True)
+        try:
+            print(f"X11 focus={d.get_input_focus().focus!r}; "
+                  f"root children={[w.id for w in root.query_tree().children]}",flush=True)
+            if "host" in locals():
+                g=host.get_geometry()
+                print(f"host={host.id} map={host.get_attributes().map_state} "
+                      f"geometry={g.x},{g.y} {g.width}x{g.height}",flush=True)
+        except Exception as diagnostic_error:
+            print(f"X11 snapshot unavailable: {diagnostic_error}",flush=True)
+        raise
     finally:
         if proc.poll() is None:
             proc.terminate()
