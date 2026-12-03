@@ -14,12 +14,24 @@ impl Editor{
 impl NativeEditor for Editor{
     const WORKSPACE:Workspace=Workspace::Photo;
     const NAME:&'static str="photocraft";
-    fn new(ctx:&Context,_:&Path)->Self{
+    fn new(ctx:&Context,dir:&Path)->Self{
         let mut session=Session::new();session.edit_prefs(|p|p.general.auto_show_home_screen=false);
         PhotocraftApp::setup_context(ctx,Default::default());
         let mut app=PhotocraftApp::with_context(ctx.clone(),session,Services::default());
-        app.run("file.new",json!({"name":"Mosaic composition Photo","width":64,"height":64,"background":"white"})).unwrap();
-        Self{app,expected:None,before:None}
+        let inputs=dir.join("restored-input");
+        if inputs.is_dir(){
+            let path=inputs.join("composition.pcraft");
+            let name=path.to_str().unwrap().to_owned();
+            let bytes=std::fs::read(&path).unwrap();
+            photocraft_engine::file_cmds::open_bytes_as(&mut app.session,&name,&bytes,None,Some(name.clone())).unwrap();
+            let expected=std::fs::read(inputs.join("photo-pixels.bin")).unwrap();
+            let mut editor=Self{app,expected:Some(expected),before:None};
+            editor.assert_edited();assert!(!editor.dirty());
+            editor
+        }else{
+            app.run("file.new",json!({"name":"Mosaic composition Photo","width":64,"height":64,"background":"white"})).unwrap();
+            Self{app,expected:None,before:None}
+        }
     }
     fn raw(&mut self,c:&Context,r:&mut RawInput){self.app.raw_input_hook(c,r);}
     fn logic(&mut self,c:&Context,f:&mut Frame){self.app.logic(c,f);}
@@ -40,12 +52,18 @@ impl NativeEditor for Editor{
         let path=dir.join("composition.pcraft");assert!(!path.exists());
         let name=path.to_str().unwrap().to_owned();
         self.app.session.execute("file.saveACopy",json!({"path":name})).unwrap();assert!(path.is_file());
+        std::fs::write(dir.join("photo-pixels.bin"),self.expected.as_ref().unwrap()).unwrap();
         self.app.session.saved_to(name.clone());assert!(!self.dirty());
         self.app.session.execute("file.close",json!({})).unwrap();assert!(self.app.session.documents().is_empty());
         let bytes=std::fs::read(path).unwrap();
         photocraft_engine::file_cmds::open_bytes_as(&mut self.app.session,&name,&bytes,None,Some(name.clone())).unwrap();
         self.assert_edited();assert!(!self.dirty());
         self.app.session.execute("file.close",json!({})).unwrap();
+    }
+    fn close_restored(&mut self){
+        self.assert_edited();assert!(!self.dirty());
+        self.app.session.execute("file.close",json!({})).unwrap();
+        assert!(self.app.session.documents().is_empty());
     }
     fn shutdown(&mut self){self.app.on_exit();}
 }
