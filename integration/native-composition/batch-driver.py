@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real Rust Mosaic shell on an isolated Xvfb display."""
-import argparse,os,pathlib,subprocess,time
+import argparse,csv,io,os,pathlib,subprocess,time
 from Xlib import X,XK,display
 from Xlib.ext import xtest
 
@@ -101,6 +101,55 @@ def main():
         for k in keys:xtest.fake_input(d,X.KeyPress,k)
         for k in reversed(keys):xtest.fake_input(d,X.KeyRelease,k)
         d.sync()
+    def pointer_click(x,y):
+        xtest.fake_input(d,X.MotionNotify,x=x,y=y)
+        xtest.fake_input(d,X.ButtonPress,1)
+        xtest.fake_input(d,X.ButtonRelease,1)
+        d.sync()
+    def snapshot_words(x,y,w,h,psm):
+        # Read pixels from the private fixture display, not from command metadata.
+        # Upscaling makes the small original editor menu fonts legible to OCR.
+        scale=4
+        image=subprocess.run(
+            ["import","-silent","-window","root","-crop",f"{w}x{h}+{x}+{y}",
+             "+repage","-resize",f"{scale*100}%","png:-"],
+            check=True,capture_output=True,timeout=8).stdout
+        tsv=subprocess.run(["tesseract","stdin","stdout","-l","eng","--psm",str(psm),"tsv"],
+                           input=image,check=True,capture_output=True,timeout=8).stdout.decode()
+        return [(word.casefold(), x+(int(row["left"])+int(row["width"])//2)//scale,
+                 y+(int(row["top"])+int(row["height"])//2)//scale)
+                for row in csv.DictReader(io.StringIO(tsv),delimiter="\t")
+                if (word:=row["text"].strip()) and float(row["conf"])>=20]
+    def menu_click(editor,command):
+        xid=topology(editor)[editor][0]
+        child=d.create_resource_object("window",xid)
+        rect=child.get_geometry()
+        pos=root.translate_coords(child,0,0)
+        x,y=pos.x,pos.y
+        require(x>=0 and y>=0 and x+rect.width<=d.screen().width_in_pixels
+                and y+rect.height<=d.screen().height_in_pixels,
+                f"{editor} native child lies outside the test display")
+        def edit_title():
+            # The original Edit menu follows File; a Film mode tab also says Edit.
+            words=snapshot_words(x,y,min(650,rect.width),min(110,rect.height),11)
+            points={(ex,ey) for label,ex,ey in words if label=="edit" and
+                    any(f=="file" and 12<=ex-fx<=64 and abs(fy-ey)<=5 for f,fx,fy in words)}
+            return next(iter(points)) if len(points)==1 else None
+        ex,ey=wait(edit_title,f"{editor} rendered File/Edit menu titles",seconds=18)
+        def popup_row():
+            left=max(x,ex-40)
+            top=ey+8
+            words=snapshot_words(left,top,min(360,x+rect.width-left),min(250,y+rect.height-top),11)
+            points={(wx,wy) for label,wx,wy in words if label==command and abs(wx-ex)<=130}
+            return next(iter(points)) if len(points)==1 else None
+        require(not popup_row(),f"{editor} {command} was already visible before opening Edit")
+        pointer_click(ex,ey)
+        mx,my=wait(popup_row,f"{editor} visible Edit > {command}",seconds=18)
+        pointer_click(mx,my)
+        wait(lambda:ask("probe")[0]==command,f"{editor} pointer {command} changed content",seconds=20)
+        wait(lambda:not popup_row(),f"{editor} Edit menu closed after {command}",seconds=18)
+        topology(editor)
+        print(f"MOSAIC_R12_ORIGINAL_MENU_CLICK_PASS {editor} {command} title={ex},{ey} row={mx},{my}",flush=True)
     def finish(name):
         require(ask("finish")[0]=="saved",name+" fixture save")
         wait(lambda:name not in status()[1],"acknowledged close "+name)
@@ -164,6 +213,14 @@ def main():
                         require(ask("state")[-2:]==["1","1"],f"{editor} original content restored")
                         topology(editor)
                 print("MOSAIC_R12_PHOTO_FILM_SWITCH_COMMANDS_PASS",flush=True)
+                for turn in range(3):
+                    for editor in ("photocraft","filmcraft"):
+                        select(editor)
+                        require(ask("probe")[0]=="redo",f"{editor} pre-click state in cycle {turn+1}")
+                        menu_click(editor,"undo")
+                        menu_click(editor,"redo")
+                        require(ask("state")[-2:]==["1","1"],f"{editor} pointer cycle preserved dirty state")
+                print("MOSAIC_R12_PHOTO_FILM_POINTER_MENUS_PASS",flush=True)
             finish(name)
             wait(lambda:status()[0]=="photocraft","return to Photo")
             time.sleep(.2);topology("photocraft")

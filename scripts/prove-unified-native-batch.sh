@@ -68,6 +68,7 @@ done
 grep -Fx MOSAIC_R12_PHOTO_NATIVE_UNDO_REDO_PASS "$scratch/result.log"
 grep -Fx MOSAIC_R12_RESIZE_PASS "$scratch/result.log"
 grep -Fx MOSAIC_R12_PHOTO_FILM_SWITCH_COMMANDS_PASS "$scratch/result.log"
+grep -Fx MOSAIC_R12_PHOTO_FILM_POINTER_MENUS_PASS "$scratch/result.log"
 grep -Fx MOSAIC_R12_SEVEN_IN_ONE_RUST_SHELL_PASS "$scratch/result.log"
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/result.log"
 echo MOSAIC_R12_BATCH_GATE_PASS
