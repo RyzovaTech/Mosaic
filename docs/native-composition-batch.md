@@ -1,0 +1,20 @@
+# R.12.2–R.12.9 — Seven-workspace native Rust host experiment
+
+Baseline 227a70b3e552b541aaf85e4e3e8c5f3d1f877d33. R.12.1 passed 6/6 and actual two-fork X11 composition markers, then PR #21 merged. This batch implements the next integration foundation and stringent CI gate, not the final product. No public binary, screenshots, or artifacts; no original source/manifest/lock changes. Root Cargo.lock adds direct references to already locked x11rb and raw-window-handle packages. Legacy root shell and the R.12.1 proof are preserved.
+
+## Scope and evidence
+
+- R.12.2: real Rust eframe Mosaic host binary with shared Chrome and SurfaceRegistry, native Home, workspace chooser and tabs. Private native child surfaces are reparented before original UI construction, with explicit map/focus and resize. No Python-drawn product UI; Python is test driver only.
+- R.12.3: each original editor keeps its existing GPU/renderer implementation and independently locked builds. Actual X11 surface geometry and visibility are checked. GPU correctness, resource fencing, device loss, performance, and cross-platform backend remain unverified.
+- R.12.4: XTEST native host tab clicks, native pointer and keyboard delivery to all seven editors. Original Photo undo/redo keyboard gestures must alter actual native pixels and restore them. Full clipboard, IME, accessibility, drag-and-drop, stylus, menus/shortcuts routing and focus-loss policies remain unverified.
+- R.12.5: undecorated internal rendering peers, embed_viewports enabled, exactly one visible root top-level checked at every selection. No standalone launcher. Original in-content editor title/menu bars are not removed; their native commands must eventually be delegated, not hidden indiscriminately. No approval of wrapper-feeling UX or claim that all floating/modal paths are suppressed.
+- R.12.6: all seven original frontends staged under pinned workspaces; Photo remains open while Film, Vector, Effects, Light, Design, PDF are opened/switched/closed in succession inside the same actual Rust host. Two-live-peer fixture budget; seven simultaneously open is not proven.
+- R.12.7: fixed synthetic fixture commands only, Photo/Film dirty close refusal, native save/close/reopen verification and clean exit acknowledgment for all. No production file dialog/grants or user-file admission. Light uses the existing empty catalog proof, not RAW editing. No general native job-idle certification.
+- R.12.8: lazy spawn on workspace selection, focus and visibility, native state preserved while hidden, native session cleanup on acknowledged fixture exit. No measured memory optimization, crash recovery or production background work suspension.
+- R.12.9: independent locked builds, private display, actual Rust shell test, original source inventory, required per-editor markers and aggregate gate. This is a narrow Linux/X11 acceptance test, not complete feature parity or OS matrix.
+
+Private directories and bounded fixed fixture request records, monotonic sequence, no arbitrary commands/paths, no external network service. Same-user local files are not a security sandbox; failed fixtures are terminated, never use this behavior for user documents. The shell is deliberately separate from legacy production entry and requires private CI flags. No binary publication. The original standalone file services and original application chrome are not silently rewritten. Any intentional original code patches require a reviewed provenance policy.
+
+## Required next gates
+
+Review actual visuals and interaction with original editor chrome, native file and quit services, CPU/GPU and DPI correctness, true cross-platform native composition and secure transport, production crash/dirty handling, multiple concurrent documents/workspaces, all original feature regressions and licensing/branding clearance. If child-surface architecture fails UX/portability, research render-to-texture native composition rather than accepting wrapper UX. CI green only validates stated fixture scope; R.12.2–R.12.9 are not all complete. No Universal Projects or Live Linking implementation in this batch.

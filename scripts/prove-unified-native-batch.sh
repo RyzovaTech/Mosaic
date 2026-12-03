@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+scratch="$(mktemp -d "$RUNNER_TEMP/mosaic-r12-batch.XXXXXX")"
+chmod 700 "$scratch"
+trap 'rm -rf -- "$scratch"' EXIT
+mkdir "$scratch/bins" "$scratch/runtime" "$scratch/preflight"
+cd "$root"
+CARGO_TARGET_DIR="$scratch/root-target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo +1.100.0 build --locked -p mosaic --bin mosaic-native-composition
+cp "$scratch/root-target/debug/mosaic-native-composition" "$scratch/host"
+rm -rf "$scratch/root-target"
+export MOSAIC_PRIVATE_XVFB=1 WGPU_BACKEND=vulkan
+timeout 120s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/preflight" --chooser-only 2>&1 | tee "$scratch/preflight.log"
+grep -Fx MOSAIC_R12_NATIVE_CHOOSER_PREFLIGHT_PASS "$scratch/preflight.log"
+build_peer() (
+  engine="$1"
+  cd "$root/apps/$engine"
+  example="apps/$engine/examples"
+  entry="$example/mosaic_composition_batch.rs"
+  module="$example/mosaic_composition"
+  test ! -e "$entry" && test ! -e "$module"
+  created=0
+  if [[ ! -d "$example" ]]; then mkdir "$example"; created=1; fi
+  cleanup() {
+    rm -f -- "$entry"
+    rm -rf -- "$module" "$scratch/target-$engine" "$scratch/i18n-$engine"
+    if [[ "$created" == 1 ]]; then rmdir "$example"; fi
+  }
+  trap cleanup EXIT
+  mkdir "$module"
+  cp "$root/crates/mosaic-core/src/workspace.rs" "$module/workspace.rs"
+  case "$engine" in
+    photocraft|filmcraft) cp "$root/integration/native-composition/batch-$engine.rs" "$module/editor.rs";;
+    *) cp "$root/integration/original-workspaces/$engine.rs" "$module/editor.rs";;
+  esac
+  python3 - "$root/integration/native-composition/batch-peer.rs" "$entry" "$engine" <<'PY'
+import pathlib,sys
+src,out,engine=sys.argv[1:]
+hook="fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>){" if engine in ("lightcraft","pdfcraft") else "fn on_exit(&mut self){"
+pathlib.Path(out).write_text(pathlib.Path(src).read_text().replace("EXIT_HOOK",hook))
+PY
+  export CARGO_TARGET_DIR="$scratch/target-$engine"
+  export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=2 PHOTOCRAFT_NO_PRINT=1
+  unset CRAFT_I18N_DIR CRAFT_I18N_REQUIRED
+  if [[ -f craft-i18n.rev ]]; then
+    rev="$(tr -d '[:space:]' < craft-i18n.rev)"
+    [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
+    git init -q "$scratch/i18n-$engine"
+    git -C "$scratch/i18n-$engine" fetch --no-tags --depth=1 https://github.com/storytold/craft-i18n.git "$rev"
+    git -C "$scratch/i18n-$engine" checkout --detach FETCH_HEAD
+    [[ "$(git -C "$scratch/i18n-$engine" rev-parse HEAD)" == "$rev" ]]
+    export CRAFT_I18N_DIR="$scratch/i18n-$engine" CRAFT_I18N_REQUIRED=1
+  fi
+  cargo +1.100.0 build --locked -p "$engine" --example mosaic_composition_batch
+  cp "$CARGO_TARGET_DIR/debug/examples/mosaic_composition_batch" "$scratch/bins/$engine"
+  chmod 700 "$scratch/bins/$engine"
+)
+for engine in photocraft filmcraft vectorcraft effectcraft lightcraft designcraft pdfcraft; do
+  build_peer "$engine"
+  echo "MOSAIC_R12_LOCKED_PEER_BUILD_PASS $engine"
+done
+git diff --exit-code -- apps/photocraft apps/filmcraft apps/vectorcraft apps/effectcraft apps/lightcraft apps/designcraft apps/pdfcraft Cargo.lock
+timeout 900s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/runtime" 2>&1 | tee "$scratch/result.log"
+for engine in photocraft filmcraft vectorcraft effectcraft lightcraft designcraft pdfcraft; do
+  grep -Fx "MOSAIC_R12_WORKSPACE_PASS $engine" "$scratch/result.log"
+  grep -Fx "MOSAIC_R12_NATIVE_INPUT_PASS $engine" "$scratch/result.log"
+done
+grep -Fx MOSAIC_R12_PHOTO_NATIVE_UNDO_REDO_PASS "$scratch/result.log"
+grep -Fx MOSAIC_R12_RESIZE_PASS "$scratch/result.log"
+grep -Fx MOSAIC_R12_SEVEN_IN_ONE_RUST_SHELL_PASS "$scratch/result.log"
+grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/result.log"
+echo MOSAIC_R12_BATCH_GATE_PASS
