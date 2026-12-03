@@ -12,7 +12,7 @@ impl NativeEditor for Editor{
         let inputs=dir.join("restored-input");
         if inputs.is_dir(){
             s.execute("file.open",json!({"path":inputs.join("composition.fcproj")})).unwrap();
-            let mut editor=Self(FilmcraftApp::new(s));editor.assert_edited();assert!(!editor.dirty());
+            let mut editor=Self(FilmcraftApp::new(s));editor.assert_edited();assert!(!NativeEditor::dirty(&editor));
             editor
         }else{
             s.execute("file.newProject",json!({"name":"Mosaic composition Film"})).unwrap();
@@ -43,9 +43,21 @@ impl NativeEditor for Editor{
         let info=s.execute("sequence.inspect",json!({})).unwrap();assert!(info.to_string().contains("Mosaic composition marker"));assert!(!s.is_dirty());
         s.execute("file.closeProject",json!({"force":false})).unwrap();
     }
+    fn live_file(&mut self,op:FileOperation,path:&Path)->Result<(),FileFault>{document_service::execute(self,op,path)}
     fn close_restored(&mut self){
-        self.assert_edited();assert!(!self.dirty());
+        self.assert_edited();assert!(!NativeEditor::dirty(self));
         self.0.session.execute("file.closeProject",json!({"force":false})).unwrap();
     }
     fn shutdown(&mut self){self.0.on_exit();}
+}
+
+impl LiveNativeDocument for Editor{
+    fn dirty(&self)->bool{NativeEditor::dirty(self)}
+    fn save_new(&mut self,path:&Path)->Result<(),FileFault>{
+        self.0.session.execute("file.saveAs",json!({"path":path})).map_err(|_|FileFault::Native)?;Ok(())
+    }
+    fn reopen_saved(&mut self,path:&Path)->Result<(),FileFault>{
+        self.0.session.execute("file.closeProject",json!({"force":false})).map_err(|_|FileFault::Native)?;
+        self.0.session.execute("file.open",json!({"path":path})).map_err(|_|FileFault::Native)?;Ok(())
+    }
 }

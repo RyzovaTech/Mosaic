@@ -9,6 +9,8 @@ pub use workspace::Workspace;
 pub mod chrome;
 pub mod surface;
 pub mod lifecycle;
+pub mod session_manifest;
+pub mod document_service;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocumentId(u64);

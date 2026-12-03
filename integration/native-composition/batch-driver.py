@@ -19,12 +19,16 @@ def main():
     parser.add_argument("--chooser-only",action="store_true")
     parser.add_argument("--restart-only",action="store_true")
     parser.add_argument("--lifecycle-only",action="store_true")
+    parser.add_argument("--auto-restore",action="store_true")
+    parser.add_argument("--live-files-only",action="store_true")
     args=parser.parse_args()
-    require(sum((args.chooser_only,args.restart_only,args.lifecycle_only))<=1,"conflicting test modes")
+    require(sum((args.chooser_only,args.restart_only,args.lifecycle_only,args.auto_restore,args.live_files_only))<=1,"conflicting test modes")
     shell,bins,base=(path.resolve(strict=True) for path in (args.shell,args.bins,args.base))
     profile=base/"host-profile";profile.mkdir()
     env=dict(os.environ,MOSAIC_BATCH_DIR=str(base),MOSAIC_PEER_BIN_DIR=str(bins),HOME=str(profile))
     env.pop("WAYLAND_DISPLAY",None)
+    env.pop("MOSAIC_FIXTURE_AUTO_RESTORE",None)
+    if args.auto_restore:env["MOSAIC_FIXTURE_AUTO_RESTORE"]="1"
     for key,name in (("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_CACHE_HOME","cache"),("XDG_STATE_HOME","state"),("TMPDIR","tmp")):
         path=profile/name;path.mkdir();env[key]=str(path)
     log=(base/"host.log").open("w")
@@ -177,6 +181,44 @@ def main():
             require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","clean root exit")
             print("MOSAIC_R12_NATIVE_CHOOSER_PREFLIGHT_PASS",flush=True)
             return
+        if args.live_files_only:
+            for editor in ("filmcraft","photocraft"):
+                open_editor(editor)
+                require(ask("edit")[-2:]==["1","1"],"dirty "+editor)
+                require(ask("close")[0]=="refused","dirty close must refuse")
+                reply=ask("save_live")
+                require(reply[0]=="live_saved" and reply[-2:]==["0","1"],"save must leave authoritative native session clean")
+                require(ask("probe")[0]=="redo","content after save")
+                select("home");select(editor)
+                require(ask("state")[-2:]==["0","1"],"clean state after tab switch")
+                reply=ask("reopen_live")
+                require(reply[0]=="live_reopened" and reply[-2:]==["0","1"],"reopen must leave native session clean")
+                require(ask("probe")[0]=="redo","native content after reopen")
+                finish(editor)
+                wait(lambda:status()==("home",{}),"closed "+editor)
+            require(ask("quit",allow_exit=True)==["quit"],"live files quit")
+            require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","live files clean exit")
+            require((base/"session.manifest").is_file(),"saved snapshot absent")
+            print("MOSAIC_R13_LIVE_FILE_SERVICE_PASS",flush=True)
+            return
+        if args.auto_restore:
+            expected={"photocraft","filmcraft"}
+            wait(lambda:status()[0]=="photocraft" and set(status()[1])==expected and all(v[2] for v in status()[1].values()),"automatic saved workspace restoration",seconds=220)
+            time.sleep(.4);topology("photocraft")
+            for turn in range(3):
+                for editor in ("photocraft","filmcraft"):
+                    select(editor)
+                    require(set(topology(editor))==expected,"lost restored workspace")
+                    require(ask("state")[-2:]==["0","0"],"restored document unexpectedly dirty")
+                    require(ask("probe")[0]=="redo","restored native content mismatch")
+            finish("filmcraft")
+            wait(lambda:status()[0]=="photocraft","return to restored Photo")
+            finish("photocraft")
+            wait(lambda:status()==("home",{}),"automatic restoration closed")
+            require(ask("quit",allow_exit=True)==["quit"],"automatic restoration quit")
+            require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","automatic restoration clean exit")
+            print("MOSAIC_R13_AUTO_RESTORE_PASS",flush=True)
+            return
         if args.lifecycle_only:
             open_editor("photocraft")
             require(ask("edit")[-2:]==["1","1"],"dirty Photo fixture")
@@ -209,6 +251,18 @@ def main():
                 select(name)
                 require(set(topology(name))==expected,"not all seven workspaces remain live")
                 if name in ("photocraft","filmcraft"):require(ask("state")[-2:]==["1","1"],name+" state lost")
+            # Observe resident memory only on the isolated Linux fixture processes.
+            # This is a point-in-time RSS sum, not unique RAM, peak RAM or GPU use.
+            pids=[proc.pid]
+            children={int(v) for f in pathlib.Path(f"/proc/{proc.pid}/task").glob("*/children") for v in f.read_text().split()}
+            pids.extend(sorted(children))
+            rss=[]
+            for pid in pids:
+                lines=pathlib.Path(f"/proc/{pid}/status").read_text().splitlines()
+                value=next(int(line.split()[1]) for line in lines if line.startswith("VmRSS:"))
+                rss.append(value)
+            require(len(rss)>=8,"expected host plus seven peer process RSS observations")
+            print(f"MOSAIC_R13_FIXTURE_RSS_KIB {sum(rss)} processes={len(rss)}",flush=True)
             print("MOSAIC_R13_SEVEN_CONCURRENT_PASS",flush=True)
             for name in ("pdfcraft","designcraft","lightcraft","effectcraft","vectorcraft","filmcraft","photocraft"):
                 select(name);finish(name)

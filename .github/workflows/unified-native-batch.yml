@@ -1,7 +1,7 @@
 name: R12 seven workspace Rust shell experiment
 on:
   push:
-    branches: [phase-r12/unified-native-batch, phase-r12/photo-film-native-commands, phase-r12/photo-film-pointer-menus, phase-r13/native-lifecycle]
+    branches: [phase-r12/unified-native-batch, phase-r12/photo-film-native-commands, phase-r12/photo-film-pointer-menus, phase-r13/native-lifecycle, phase-r13/documents-and-restoration]
   workflow_dispatch:
 permissions:
   contents: read

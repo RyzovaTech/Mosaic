@@ -29,6 +29,7 @@ build_peer() (
   trap cleanup EXIT
   mkdir "$module"
   cp "$root/crates/mosaic-core/src/workspace.rs" "$module/workspace.rs"
+  cp "$root/crates/mosaic-core/src/document_service.rs" "$module/document_service.rs"
   case "$engine" in
     photocraft|filmcraft) cp "$root/integration/native-composition/batch-$engine.rs" "$module/editor.rs";;
     *) cp "$root/integration/original-workspaces/$engine.rs" "$module/editor.rs";;
@@ -86,3 +87,14 @@ grep -Fx MOSAIC_R13_SEVEN_CONCURRENT_PASS "$scratch/lifecycle.log"
 grep -Fx MOSAIC_R13_LIFECYCLE_PASS "$scratch/lifecycle.log"
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/lifecycle.log"
 echo MOSAIC_R13_NATIVE_LIFECYCLE_GATE_PASS
+mkdir "$scratch/live-files"
+timeout 360s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/live-files" --live-files-only 2>&1 | tee "$scratch/live-files.log"
+grep -Fx MOSAIC_R13_LIVE_FILE_SERVICE_PASS "$scratch/live-files.log"
+mkdir -p "$scratch/auto-restore/restart-fixtures"
+cp "$scratch/live-files/session.manifest" "$scratch/live-files/photocraft/composition.pcraft" "$scratch/live-files/photocraft/photo-pixels.bin" \
+  "$scratch/live-files/filmcraft/composition.fcproj" "$scratch/auto-restore/restart-fixtures/"
+timeout 420s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/auto-restore" --auto-restore 2>&1 | tee "$scratch/auto-restore.log"
+grep -Fx MOSAIC_R13_AUTO_RESTORE_PASS "$scratch/auto-restore.log"
+grep -Fx MOSAIC_R13_AUTO_RESTORE_ADMITTED "$scratch/auto-restore.log"
+grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/auto-restore.log"
+echo MOSAIC_R13_SAVED_DOCUMENT_GATE_PASS
