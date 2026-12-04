@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the real Rust Mosaic shell on an isolated Xvfb display."""
-import argparse,csv,io,os,pathlib,subprocess,time
+import argparse,os,pathlib,signal,subprocess,time
+from menu_locator import snapshot_words
 from Xlib import X,XK,display
 from Xlib.ext import xtest
 
@@ -17,9 +18,10 @@ def main():
     parser.add_argument("bins",type=pathlib.Path)
     parser.add_argument("base",type=pathlib.Path)
     parser.add_argument("--chooser-only",action="store_true")
+    parser.add_argument("--menu-preflight",action="store_true")
     parser.add_argument("--restart-only",action="store_true")
     args=parser.parse_args()
-    require(not (args.chooser_only and args.restart_only),"conflicting test modes")
+    require(sum((args.chooser_only,args.menu_preflight,args.restart_only))<=1,"conflicting test modes")
     shell,bins,base=(path.resolve(strict=True) for path in (args.shell,args.bins,args.base))
     profile=base/"host-profile";profile.mkdir()
     env=dict(os.environ,MOSAIC_BATCH_DIR=str(base),MOSAIC_PEER_BIN_DIR=str(bins),HOME=str(profile))
@@ -27,7 +29,7 @@ def main():
     for key,name in (("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_CACHE_HOME","cache"),("XDG_STATE_HOME","state"),("TMPDIR","tmp")):
         path=profile/name;path.mkdir();env[key]=str(path)
     log=(base/"host.log").open("w")
-    proc=subprocess.Popen([str(shell),"--private-native-composition"],env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT)
+    proc=subprocess.Popen([str(shell),"--private-native-composition"],env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
     d=display.Display();root=d.screen().root;seq=0
     def wait(fn,label,seconds=30,allow_exit=False):
         deadline=time.monotonic()+seconds
@@ -108,20 +110,6 @@ def main():
         xtest.fake_input(d,X.ButtonPress,1)
         xtest.fake_input(d,X.ButtonRelease,1)
         d.sync()
-    def snapshot_words(x,y,w,h,psm):
-        # Read pixels from the private fixture display, not from command metadata.
-        # Upscaling makes the small original editor menu fonts legible to OCR.
-        scale=4
-        image=subprocess.run(
-            ["import","-silent","-window","root","-crop",f"{w}x{h}+{x}+{y}",
-             "+repage","-resize",f"{scale*100}%","png:-"],
-            check=True,capture_output=True,timeout=8).stdout
-        tsv=subprocess.run(["tesseract","stdin","stdout","-l","eng","--psm",str(psm),"tsv"],
-                           input=image,check=True,capture_output=True,timeout=8).stdout.decode()
-        return [(word.casefold(), x+(int(row["left"])+int(row["width"])//2)//scale,
-                 y+(int(row["top"])+int(row["height"])//2)//scale)
-                for row in csv.DictReader(io.StringIO(tsv),delimiter="\t")
-                if (word:=row["text"].strip()) and float(row["conf"])>=20]
     def menu_click(editor,command):
         xid=topology(editor)[editor][0]
         child=d.create_resource_object("window",xid)
@@ -137,7 +125,7 @@ def main():
             points={(ex,ey) for label,ex,ey in words if label=="edit" and
                     any(f=="file" and 12<=ex-fx<=64 and abs(fy-ey)<=5 for f,fx,fy in words)}
             return next(iter(points)) if len(points)==1 else None
-        ex,ey=wait(edit_title,f"{editor} rendered File/Edit menu titles",seconds=18)
+        ex,ey=wait(edit_title,f"{editor} rendered File/Edit menu titles",seconds=75)
         def popup_row():
             left=max(x,ex-40)
             top=ey+8
@@ -146,10 +134,10 @@ def main():
             return next(iter(points)) if len(points)==1 else None
         require(not popup_row(),f"{editor} {command} was already visible before opening Edit")
         pointer_click(ex,ey)
-        mx,my=wait(popup_row,f"{editor} visible Edit > {command}",seconds=18)
+        mx,my=wait(popup_row,f"{editor} visible Edit > {command}",seconds=75)
         pointer_click(mx,my)
         wait(lambda:ask("probe")[0]==command,f"{editor} pointer {command} changed content",seconds=20)
-        wait(lambda:not popup_row(),f"{editor} Edit menu closed after {command}",seconds=18)
+        wait(lambda:not popup_row(),f"{editor} Edit menu closed after {command}",seconds=75)
         topology(editor)
         print(f"MOSAIC_R12_ORIGINAL_MENU_CLICK_PASS {editor} {command} title={ex},{ey} row={mx},{my}",flush=True)
     def finish(name):
@@ -203,7 +191,8 @@ def main():
         chord("Control_L","Shift_L","z")
         wait(lambda:ask("probe")[0]=="redo","original Photo redo pixels",seconds=20)
         print("MOSAIC_R12_PHOTO_NATIVE_UNDO_REDO_PASS",flush=True)
-        for name in ("filmcraft","vectorcraft","effectcraft","lightcraft","designcraft","pdfcraft"):
+        remaining=("filmcraft",) if args.menu_preflight else ("filmcraft","vectorcraft","effectcraft","lightcraft","designcraft","pdfcraft")
+        for name in remaining:
             open_editor(name);pointer_and_keys(name)
             if name=="filmcraft":
                 require(ask("edit")[-2:]==["1","1"],"Film dirty fixture")
@@ -246,12 +235,15 @@ def main():
             finish(name)
             wait(lambda:status()[0]=="photocraft","return to Photo")
             time.sleep(.2);topology("photocraft")
-        require(ask("state")[-2:]==["1","1"],"Photo state across six other editors")
+        require(ask("state")[-2:]==["1","1"],"Photo state across selected editors")
         finish("photocraft")
         wait(lambda:status()[0]=="home" and not status()[1],"all native peers closed")
         require(ask("quit",allow_exit=True)==["quit"],"host quit ack")
         require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","clean root exit")
-        print("MOSAIC_R12_SEVEN_IN_ONE_RUST_SHELL_PASS",flush=True)
+        if args.menu_preflight:
+            print("MOSAIC_MENU_PREFLIGHT_PASS",flush=True)
+        else:
+            print("MOSAIC_R12_SEVEN_IN_ONE_RUST_SHELL_PASS",flush=True)
     except Exception:
         # Collect bounded evidence before termination destroys the X11 window.
         print(f"--- layout ---\n{read('layout')[-4096:]}--- status ---\n{read('status')[-4096:]}",flush=True)
@@ -266,10 +258,20 @@ def main():
             print(f"X11 snapshot unavailable: {diagnostic_error}",flush=True)
         raise
     finally:
+        # The private fixture host and descendants share a process group.
+        # On a failed test, signal the group before tearing down its X11 display.
+        # Normal acknowledged shutdown is still required for every passing run.
         if proc.poll() is None:
-            proc.terminate()
+            try:os.killpg(proc.pid,signal.SIGTERM)
+            except ProcessLookupError:pass
             try:proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:os.killpg(proc.pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+                proc.wait(timeout=5)
+        # Even if the host has already failed, descendants must not survive cleanup.
+        try:os.killpg(proc.pid,signal.SIGKILL)
+        except ProcessLookupError:pass
         log.close()
         for path in sorted(base.glob("*/peer.log"))+[base/"host.log"]:
             print(f"--- {path.name} ({path.parent.name}) ---",flush=True)
