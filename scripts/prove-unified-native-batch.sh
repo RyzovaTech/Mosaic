@@ -56,12 +56,22 @@ PY
   cp "$CARGO_TARGET_DIR/debug/examples/mosaic_composition_batch" "$scratch/bins/$engine"
   chmod 700 "$scratch/bins/$engine"
 )
-for engine in photocraft filmcraft vectorcraft effectcraft lightcraft designcraft pdfcraft; do
+for engine in photocraft filmcraft; do
+  build_peer "$engine"
+  echo "MOSAIC_R12_LOCKED_PEER_BUILD_PASS $engine"
+done
+mkdir "$scratch/menu-preflight"
+timeout 900s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/menu-preflight" --menu-preflight 2>&1 | tee "$scratch/menu-preflight.log"
+grep -Fx MOSAIC_MENU_PREFLIGHT_PASS "$scratch/menu-preflight.log"
+grep -Fx MOSAIC_R12_PHOTO_FILM_POINTER_MENUS_PASS "$scratch/menu-preflight.log"
+grep -Fx MOSAIC_R12_PHOTO_FILM_SWITCH_COMMANDS_PASS "$scratch/menu-preflight.log"
+grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/menu-preflight.log"
+for engine in vectorcraft effectcraft lightcraft designcraft pdfcraft; do
   build_peer "$engine"
   echo "MOSAIC_R12_LOCKED_PEER_BUILD_PASS $engine"
 done
 git diff --exit-code -- apps/photocraft apps/filmcraft apps/vectorcraft apps/effectcraft apps/lightcraft apps/designcraft apps/pdfcraft Cargo.lock
-timeout 900s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/runtime" 2>&1 | tee "$scratch/result.log"
+timeout 1200s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/runtime" 2>&1 | tee "$scratch/result.log"
 for engine in photocraft filmcraft vectorcraft effectcraft lightcraft designcraft pdfcraft; do
   grep -Fx "MOSAIC_R12_WORKSPACE_PASS $engine" "$scratch/result.log"
   grep -Fx "MOSAIC_R12_NATIVE_INPUT_PASS $engine" "$scratch/result.log"
