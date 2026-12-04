@@ -1,0 +1,9 @@
+# R.13 stabilization — inherited menu test and CI ordering
+
+Observed failing runs 47103269187 (#24), 47111002004 (#26), and 47112445106 (#27). All seven original builds passed and Photo/Film native keyboard switch-command marker passed, then the first mouse-menu locator invocation failed: subprocess.TimeoutExpired, Tesseract exceeded eight seconds. #27 additionally logged winit TranslateCoordinates BadWindow during failure cleanup; this is not established as the initial failure.
+
+Changes: bound OpenMP and ImageMagick to one thread, validate crop/PNG/TSV, give the individual locator processes bounded 20/35-second deadlines, expand the polling and overall fixture budget. Do not treat failed capture, timeout or malformed OCR as text absence. Preserve actual XTEST menu clicks, expected native Undo/Redo content, dirty state, popup closure and one visible root topology. The locator unit tests mock subprocesses; they prove failure behavior, not UI functionality.
+
+Build Photo and Film first, run a mandatory two-editor native interaction preflight (same three menu cycles, keyboard and persistence tests, distinct preflight marker), then compile the other five and run all existing full acceptance gates. This is early failure detection, not dependency caching or a replacement for the seven-editor test. #25 gains the previously missing native workflow trigger. No compiled artifacts published or original source changes.
+
+On driver failure terminate the private fixture process group and collect logs, rather than terminating only the host and potentially leaving children running. This is test-only cleanup. It does not prove the X11 race is solved or authorize such termination for user files. All restart, seven-concurrent, loss/retry and native document service gates remain required on their respective branches. CI must pass before merge. No production backend claim.
