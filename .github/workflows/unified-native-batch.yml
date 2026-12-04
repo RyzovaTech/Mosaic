@@ -1,7 +1,7 @@
 name: R12 seven workspace Rust shell experiment
 on:
   push:
-    branches: [phase-r12/unified-native-batch, phase-r12/photo-film-native-commands, phase-r12/photo-film-pointer-menus, phase-r13/native-lifecycle]
+    branches: [phase-r12/unified-native-batch, phase-r12/photo-film-native-commands, phase-r12/photo-film-pointer-menus, phase-r13/native-lifecycle, phase-r12/photo-film-restart]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,7 +27,8 @@ jobs:
         run: |
           python3 scripts/audit_frontends.py
           bash -n scripts/prove-unified-native-batch.sh
-          /usr/bin/python3 -m py_compile integration/native-composition/batch-driver.py
+          /usr/bin/python3 -m py_compile integration/native-composition/batch-driver.py integration/native-composition/menu_locator.py
+          /usr/bin/python3 integration/native-composition/test_menu_locator.py
       - name: Build seven locked original peers and exercise the Rust host
         run: bash scripts/prove-unified-native-batch.sh
       - name: Original source audit
