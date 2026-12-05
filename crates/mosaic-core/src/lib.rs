@@ -11,6 +11,7 @@ pub mod surface;
 pub mod lifecycle;
 pub mod session_manifest;
 pub mod document_service;
+pub mod universal_project;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocumentId(u64);
