@@ -9,6 +9,8 @@ use winit::platform::x11::EventLoopBuilderExtX11;
 use editor::Editor;
 #[path="mosaic_composition/workspace.rs"] mod workspace;
 use workspace::Workspace;
+#[path="mosaic_composition/document_service.rs"] mod document_service;
+use document_service::{FileOperation,FileFault,LiveNativeDocument};
 
 trait NativeEditor: Sized {
     const WORKSPACE:Workspace;
@@ -23,6 +25,7 @@ trait NativeEditor: Sized {
     fn gesture(&mut self)->&'static str{"unsupported"}
     fn verify_fixture(&mut self,ctx:&Context,dir:&Path);
     fn close_restored(&mut self){panic!("not a restart fixture");}
+    fn live_file(&mut self,_:FileOperation,_:&Path)->Result<(),FileFault>{Err(FileFault::Unsupported)}
     fn shutdown(&mut self);
 }
 fn publish(dir:&Path,name:&str,value:&str){
@@ -53,16 +56,24 @@ impl Peer {
         assert_eq!(seq,self.seq+1,"out of order proof request");
         let status=match op{
             "state"=>{if self.edited{self.editor.assert_edited();}"state"},
-            "edit"=>{assert!(!self.edited);self.editor.edit();self.editor.assert_edited();assert!(self.editor.dirty());self.edited=true;"edited"},
-            "close"=>{assert!(self.editor.dirty(),"test must exercise dirty refusal");"refused"},
+            "edit"=>{assert!(!self.edited);self.editor.edit();self.editor.assert_edited();assert!(NativeEditor::dirty(&self.editor));self.edited=true;"edited"},
+            "close"=>{assert!(NativeEditor::dirty(&self.editor),"test must exercise dirty refusal");"refused"},
             "probe"=>self.editor.gesture(),
-            "save_close"=>{assert!(self.edited);self.editor.assert_edited();self.editor.verify_fixture(ctx,&self.dir);assert!(!self.editor.dirty());self.finished=true;"saved"},
-            "restored_close"=>{assert!(self.dir.join("restored-input").is_dir());assert!(!self.edited);self.editor.close_restored();assert!(!self.editor.dirty());self.finished=true;"saved"},
-            "verify_close"=>{assert!(!self.edited);self.editor.verify_fixture(ctx,&self.dir);assert!(!self.editor.dirty());self.finished=true;"saved"},
+            "save_live"|"reopen_live"=>{
+                let name=match Editor::WORKSPACE{Workspace::Photo=>"live-save.pcraft",Workspace::Film=>"live-save.fcproj",_=>panic!("unsupported live file fixture")};
+                let op=if op=="save_live"{FileOperation::SaveNew}else{FileOperation::ReopenSaved};
+                assert!(self.edited,"real native edit required");
+                self.editor.live_file(op,&self.dir.join(name)).expect("native file boundary");
+                self.editor.assert_edited();assert!(!NativeEditor::dirty(&self.editor));
+                if op==FileOperation::SaveNew{"live_saved"}else{"live_reopened"}
+            },
+            "save_close"=>{assert!(self.edited);self.editor.assert_edited();self.editor.verify_fixture(ctx,&self.dir);assert!(!NativeEditor::dirty(&self.editor));self.finished=true;"saved"},
+            "restored_close"=>{assert!(self.dir.join("restored-input").is_dir());assert!(!self.edited);self.editor.close_restored();assert!(!NativeEditor::dirty(&self.editor));self.finished=true;"saved"},
+            "verify_close"=>{assert!(!self.edited);self.editor.verify_fixture(ctx,&self.dir);assert!(!NativeEditor::dirty(&self.editor));self.finished=true;"saved"},
             _=>panic!("unsupported proof operation"),
         };
         self.seq=seq;
-        publish(&self.dir,"reply",&format!("{seq} {status} {} {} {} {} {}\n",self.frames,self.pointer,self.keys,u8::from(self.editor.dirty()),u8::from(self.edited)));
+        publish(&self.dir,"reply",&format!("{seq} {status} {} {} {} {} {}\n",self.frames,self.pointer,self.keys,u8::from(NativeEditor::dirty(&self.editor)),u8::from(self.edited)));
         if self.finished{ctx.send_viewport_cmd(ViewportCommand::Close);}
     }
 }
@@ -88,7 +99,7 @@ impl App for Peer{
         if !self.finished{ctx.request_repaint_after(Duration::from_millis(40));}
     }
     EXIT_HOOK
-        assert!(self.finished&&!self.editor.dirty(),"unexpected peer exit");
+        assert!(self.finished&&!NativeEditor::dirty(&self.editor),"unexpected peer exit");
         self.editor.shutdown();
         publish(&self.dir,"exit","clean\n");
         println!("MOSAIC_COMPOSITION_PEER_EXIT_PASS");

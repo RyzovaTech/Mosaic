@@ -7,7 +7,7 @@ fn main()->eframe::Result{linux::run()}
 #[cfg(target_os="linux")]
 mod linux {
 use eframe::egui;
-use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts}};
+use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest};
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use std::{fs,path::{Path,PathBuf},process::{Child,Command,Stdio},time::{Duration,Instant}};
 use x11rb::{connection::Connection,protocol::xproto::*,rust_connection::RustConnection};
@@ -37,7 +37,7 @@ impl Region{
 fn parse_request(s:&str)->(u64,&str){
     let mut fields=s.split_whitespace();let seq=fields.next().expect("sequence").parse().expect("sequence number");
     let op=fields.next().expect("operation");assert!(fields.next().is_none());
-    assert!(matches!(op,"state"|"edit"|"close"|"probe"|"finish"|"quit"|"crash"),"unknown fixture operation");
+    assert!(matches!(op,"state"|"edit"|"close"|"probe"|"finish"|"quit"|"crash"|"save_live"|"reopen_live"),"unknown fixture operation");
     (seq,op)
 }
 struct Peer{
@@ -55,6 +55,7 @@ struct Host{
     conn:RustConnection,root:u32,window:u32,dir:PathBuf,bins:PathBuf,
     chrome:Chrome,surfaces:SurfaceRegistry,attempts:Attempts,peers:Vec<Peer>,faults:Vec<(Workspace,String)>,chooser:bool,
     region:Region,focus_needed:bool,last_request:u64,pending:Option<Pending>,quitting:bool,
+    saved:SessionManifest,restore_queue:Vec<Workspace>,restore_active:Option<Workspace>,restore_running:bool,
 }
 impl Host{
     fn new(cc:&eframe::CreationContext<'_>,dir:PathBuf,bins:PathBuf)->Self{
@@ -66,8 +67,24 @@ impl Host{
         let root=conn.setup().roots[screen].root;
         assert_eq!(conn.query_tree(window).unwrap().reply().unwrap().parent,root,"private display without window manager required");
         publish(&dir,"root",&format!("{window}\n"));
+        // Only the explicit private automatic-restore run admits this package.
+        // Manifest metadata is never interpreted as unrestricted filesystem authority.
+        let mut restore_queue=Vec::new();let mut restore_active=None;
+        let restore_running=std::env::var("MOSAIC_FIXTURE_AUTO_RESTORE").as_deref()==Ok("1");
+        if restore_running{
+            let manifest=SessionManifest::read(&dir.join("restart-fixtures/session.manifest")).expect("valid saved fixture manifest");
+            assert_eq!(manifest.documents().len(),2);
+            for d in manifest.documents(){
+                assert!(matches!((d.workspace,d.filename.as_str()),(Workspace::Photo,"composition.pcraft")|(Workspace::Film,"composition.fcproj")));
+                assert!(!restore_queue.contains(&d.workspace));
+                assert!(dir.join("restart-fixtures").join(&d.filename).is_file());
+                restore_queue.push(d.workspace);
+            }
+            restore_queue.reverse();restore_active=manifest.active_workspace();
+            assert!(restore_active.is_some());
+        }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -204,6 +221,15 @@ impl Host{
         }
         self.conn.flush().unwrap();
     }
+    fn restore_step(&mut self){
+        if !self.restore_running||!self.faults.is_empty()||self.peers.iter().any(|p|!p.ready){return;}
+        if self.conn.get_window_attributes(self.window).unwrap().reply().unwrap().map_state!=MapState::VIEWABLE{return;}
+        if let Some(w)=self.restore_queue.pop(){self.open(w);return;}
+        if let Some(w)=self.restore_active.take(){
+            self.set_page(Page::Editor(w));self.restore_running=false;
+            println!("MOSAIC_R13_AUTO_RESTORE_ADMITTED");
+        }
+    }
     fn request(&mut self,ctx:&egui::Context){
         if self.pending.is_some(){return;}
         let Some(req)=bounded(&self.dir,"request",64) else{return};
@@ -212,6 +238,9 @@ impl Host{
         assert_eq!(seq,self.last_request+1);self.last_request=seq;
         if op=="quit"{
             assert!(self.peers.is_empty(),"host must not close live editors");
+            if !self.saved.documents().is_empty(){
+                self.saved.write_new(&self.dir.join("session.manifest")).expect("publish clean saved-document snapshot");
+            }
             self.quitting=true;publish(&self.dir,"reply",&format!("{seq} quit\n"));ctx.send_viewport_cmd(egui::ViewportCommand::Close);return;
         }
         let w=self.active().expect("active editor");
@@ -240,9 +269,9 @@ impl Host{
                 let fields:Vec<_>=reply.split_whitespace().collect();
                 assert_eq!(fields.len(),7,"native reply shape");
                 if fields[0].parse::<u64>().unwrap()==pending.peer_seq{
-                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","probe"=>fields[1],_=>unreachable!()};
+                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","probe"=>fields[1],_=>unreachable!()};
                     assert_eq!(fields[1],expected);
-                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"));
+                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"));
                     for field in &fields[2..]{let _:u64=field.parse().unwrap();}
                     pending.reply=Some(fields[1..].join(" "));
                 }
@@ -255,6 +284,16 @@ impl Host{
                 }
                 // The app verified and closed its fixture before acknowledging shutdown.
                 let reply=pending.reply.as_ref().expect("missing native completion");
+                // Only acknowledged saved fixtures may enter the persisted snapshot.
+                // Restoration of copies never records a false new save.
+                if !p.dir.join("restored-input").is_dir(){
+                    let filename=match p.w{Workspace::Photo=>Some("composition.pcraft"),Workspace::Film=>Some("composition.fcproj"),_=>None};
+                    if let Some(name)=filename{
+                        assert!(p.dir.join(name).is_file());
+                        let id=self.saved.record_saved(p.w,name).expect("saved document identity");
+                        self.saved.select(Some(id)).unwrap();
+                    }
+                }
                 self.attempts.closed(p.attempt).unwrap();
                 self.surfaces.detach(p.id.unwrap()).unwrap();
                 self.conn.destroy_window(p.slot).unwrap().check().unwrap();
@@ -286,9 +325,10 @@ impl eframe::App for Host{
         self.poll_losses();
         self.poll_pending();
         self.poll_attach();
+        self.restore_step();
         let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
-            ui.horizontal(|ui|{
+            ui.horizontal_wrapped(|ui|{
                 ui.heading("Mosaic");
                 let r=ui.selectable_label(self.chrome.active()==Page::Home,"Home");record(&mut layout,"home",&r,ppp);
                 if r.clicked(){page=Some(Page::Home);}

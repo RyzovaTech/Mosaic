@@ -26,7 +26,7 @@ impl NativeEditor for Editor{
             photocraft_engine::file_cmds::open_bytes_as(&mut app.session,&name,&bytes,None,Some(name.clone())).unwrap();
             let expected=std::fs::read(inputs.join("photo-pixels.bin")).unwrap();
             let mut editor=Self{app,expected:Some(expected),before:None};
-            editor.assert_edited();assert!(!editor.dirty());
+            editor.assert_edited();assert!(!NativeEditor::dirty(&editor));
             editor
         }else{
             app.run("file.new",json!({"name":"Mosaic composition Photo","width":64,"height":64,"background":"white"})).unwrap();
@@ -53,17 +53,35 @@ impl NativeEditor for Editor{
         let name=path.to_str().unwrap().to_owned();
         self.app.session.execute("file.saveACopy",json!({"path":name})).unwrap();assert!(path.is_file());
         std::fs::write(dir.join("photo-pixels.bin"),self.expected.as_ref().unwrap()).unwrap();
-        self.app.session.saved_to(name.clone());assert!(!self.dirty());
+        self.app.session.saved_to(name.clone());assert!(!NativeEditor::dirty(self));
         self.app.session.execute("file.close",json!({})).unwrap();assert!(self.app.session.documents().is_empty());
         let bytes=std::fs::read(path).unwrap();
         photocraft_engine::file_cmds::open_bytes_as(&mut self.app.session,&name,&bytes,None,Some(name.clone())).unwrap();
-        self.assert_edited();assert!(!self.dirty());
+        self.assert_edited();assert!(!NativeEditor::dirty(self));
         self.app.session.execute("file.close",json!({})).unwrap();
     }
+    fn live_file(&mut self,op:FileOperation,path:&Path)->Result<(),FileFault>{document_service::execute(self,op,path)}
     fn close_restored(&mut self){
-        self.assert_edited();assert!(!self.dirty());
+        self.assert_edited();assert!(!NativeEditor::dirty(self));
         self.app.session.execute("file.close",json!({})).unwrap();
         assert!(self.app.session.documents().is_empty());
     }
     fn shutdown(&mut self){self.app.on_exit();}
+}
+
+impl LiveNativeDocument for Editor{
+    fn dirty(&self)->bool{NativeEditor::dirty(self)}
+    fn save_new(&mut self,path:&Path)->Result<(),FileFault>{
+        let name=path.to_str().ok_or(FileFault::InvalidPath)?.to_owned();
+        self.app.session.execute("file.saveACopy",json!({"path":name})).map_err(|_|FileFault::Native)?;
+        if !path.is_file(){return Err(FileFault::MissingFile);}
+        self.app.session.saved_to(name);Ok(())
+    }
+    fn reopen_saved(&mut self,path:&Path)->Result<(),FileFault>{
+        let name=path.to_str().ok_or(FileFault::InvalidPath)?.to_owned();
+        let bytes=std::fs::read(path).map_err(|_|FileFault::Native)?;
+        self.app.session.execute("file.close",json!({})).map_err(|_|FileFault::Native)?;
+        photocraft_engine::file_cmds::open_bytes_as(&mut self.app.session,&name,&bytes,None,Some(name.clone())).map_err(|_|FileFault::Native)?;
+        Ok(())
+    }
 }
