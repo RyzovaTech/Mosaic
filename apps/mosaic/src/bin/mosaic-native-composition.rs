@@ -7,7 +7,7 @@ fn main()->eframe::Result{linux::run()}
 #[cfg(target_os="linux")]
 mod linux {
 use eframe::egui;
-use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest};
+use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest,universal_project::{UniversalProject,NodeId,NodeKind,Representation,RefreshPlan}};
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use std::{fs,path::{Path,PathBuf},process::{Child,Command,Stdio},time::{Duration,Instant}};
 use x11rb::{connection::Connection,protocol::xproto::*,rust_connection::RustConnection};
@@ -37,7 +37,7 @@ impl Region{
 fn parse_request(s:&str)->(u64,&str){
     let mut fields=s.split_whitespace();let seq=fields.next().expect("sequence").parse().expect("sequence number");
     let op=fields.next().expect("operation");assert!(fields.next().is_none());
-    assert!(matches!(op,"state"|"edit"|"close"|"probe"|"finish"|"quit"|"crash"|"save_live"|"reopen_live"),"unknown fixture operation");
+    assert!(matches!(op,"state"|"edit"|"close"|"probe"|"finish"|"quit"|"crash"|"save_live"|"reopen_live"|"link_edit"|"link_publish_1"|"link_publish_2"|"link_reopen"),"unknown fixture operation");
     (seq,op)
 }
 struct Peer{
@@ -51,10 +51,12 @@ impl Drop for Peer{
     }
 }
 struct Pending{host_seq:u64,peer_seq:u64,w:Workspace,op:String,deadline:Instant,reply:Option<String>}
+struct LinkFixture{project:UniversalProject,photo:NodeId,film:NodeId,inflight:Option<RefreshPlan>}
 struct Host{
     conn:RustConnection,root:u32,window:u32,dir:PathBuf,bins:PathBuf,
     chrome:Chrome,surfaces:SurfaceRegistry,attempts:Attempts,peers:Vec<Peer>,faults:Vec<(Workspace,String)>,chooser:bool,
     region:Region,focus_needed:bool,last_request:u64,pending:Option<Pending>,quitting:bool,
+    link:Option<LinkFixture>,
     saved:SessionManifest,restore_queue:Vec<Workspace>,restore_active:Option<Workspace>,restore_running:bool,
 }
 impl Host{
@@ -84,7 +86,7 @@ impl Host{
             assert!(restore_active.is_some());
         }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,link:None,saved:SessionManifest::default(),restore_queue,restore_active,restore_running}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -230,6 +232,55 @@ impl Host{
             println!("MOSAIC_R13_AUTO_RESTORE_ADMITTED");
         }
     }
+    // The original Film UI remains the authoritative editing session. This fixture
+    // schedules a refresh only while its target is active, not while a hidden editor
+    // may be suspended. No generic arbitrary path or command is accepted.
+    fn link_step(&mut self){
+        if self.pending.is_some()||self.active()!=Some(Workspace::Film){return;}
+        let Some(link)=self.link.as_mut() else{return};
+        if link.inflight.is_some(){return;}
+        let Some(plan)=link.project.ready_updates().into_iter().next() else{return};
+        assert_eq!(plan.target(),link.film);assert_eq!(plan.inputs().len(),1);
+        let revision=plan.inputs()[0].revision;
+        assert!(matches!(revision,1|2));link.project.validate_refresh(&plan).unwrap();
+        let Some(p)=self.peers.iter_mut().find(|p|p.w==Workspace::Film&&p.ready) else{return};
+        if self.surfaces.accepts_input(p.id.unwrap()).is_err(){return;}
+        p.seq+=1;let op=format!("link_apply_{revision}");
+        publish(&p.dir,"request",&format!("{} {op}\n",p.seq));
+        link.inflight=Some(plan);
+        self.pending=Some(Pending{host_seq:0,peer_seq:p.seq,w:Workspace::Film,op,deadline:Instant::now()+Duration::from_secs(75),reply:None});
+    }
+    fn link_published(&mut self,revision:u64){
+        assert!(self.dir.join("link-fixture").is_file());
+        assert!(self.dir.join(format!("photocraft/source-{revision}.pcraft")).is_file());
+        assert!(self.dir.join(format!("linked-assets/revision-{revision}/artwork.png")).is_file());
+        if revision==1{
+            assert!(self.link.is_none()&&self.dir.join("filmcraft/live-save.fcproj").is_file());
+            let mut project=UniversalProject::new(0x4c494e4b,"Native linked campaign").unwrap();
+            let photo=project.register(NodeKind::Document(Workspace::Photo),"Artwork","photocraft/source-1.pcraft").unwrap();
+            let film=project.register(NodeKind::Document(Workspace::Film),"Film","filmcraft/live-save.fcproj").unwrap();
+            project.link_live(photo,film,Representation::Png).unwrap();
+            self.link=Some(LinkFixture{project,photo,film,inflight:None});
+        }else{
+            let link=self.link.as_mut().unwrap();
+            assert!(link.inflight.is_none()&&link.project.export_ready(link.film).unwrap());
+            link.project.relocate(link.photo,"Artwork","photocraft/source-2.pcraft").unwrap();
+            assert_eq!(link.project.record_commit(link.photo,1).unwrap(),2);
+        }
+        publish(&self.dir,"link-state",&format!("pending {revision}\n"));
+    }
+    fn link_applied(&mut self){
+        let link=self.link.as_mut().unwrap();let plan=link.inflight.take().unwrap();
+        let revision=plan.inputs()[0].revision;
+        assert!(self.dir.join(format!("filmcraft/program-{revision}.png")).is_file());
+        assert!(self.dir.join(format!("filmcraft/linked-{revision}.fcproj")).is_file());
+        link.project.acknowledge_refresh(&plan).unwrap();
+        link.project.relocate(link.film,"Film",&format!("filmcraft/linked-{revision}.fcproj")).unwrap();
+        assert!(link.project.export_ready(link.film).unwrap());
+        link.project.write_checkpoint(&self.dir.join(format!("project-{revision}.mosaic"))).unwrap();
+        publish(&self.dir,"link-state",&format!("current {revision}\n"));
+        println!("MOSAIC_NATIVE_LINK_REVISION_PASS {revision}");
+    }
     fn request(&mut self,ctx:&egui::Context){
         if self.pending.is_some(){return;}
         let Some(req)=bounded(&self.dir,"request",64) else{return};
@@ -244,6 +295,7 @@ impl Host{
             self.quitting=true;publish(&self.dir,"reply",&format!("{seq} quit\n"));ctx.send_viewport_cmd(egui::ViewportCommand::Close);return;
         }
         let w=self.active().expect("active editor");
+        if op.starts_with("link_"){assert!(self.dir.join("link-fixture").is_file());assert_eq!(w,if op=="link_reopen"{Workspace::Film}else{Workspace::Photo});}
         let p=self.peers.iter_mut().find(|p|p.w==w&&p.ready).expect("ready native editor");
         self.surfaces.accepts_input(p.id.unwrap()).expect("active surface");
         if op=="crash"{
@@ -269,9 +321,9 @@ impl Host{
                 let fields:Vec<_>=reply.split_whitespace().collect();
                 assert_eq!(fields.len(),7,"native reply shape");
                 if fields[0].parse::<u64>().unwrap()==pending.peer_seq{
-                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","probe"=>fields[1],_=>unreachable!()};
+                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>"link_applied","link_reopen"=>"link_reopened","probe"=>fields[1],_=>unreachable!()};
                     assert_eq!(fields[1],expected);
-                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"));
+                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"link_edited"|"link_published"|"link_applied"|"link_reopened"));
                     for field in &fields[2..]{let _:u64=field.parse().unwrap();}
                     pending.reply=Some(fields[1..].join(" "));
                 }
@@ -303,7 +355,15 @@ impl Host{
             }
         }else{
             if let Some(status)=p.child.try_wait().unwrap(){self.pending=Some(pending);self.lose(i,format!("Editor exited during request ({status})."));return;}
-            if let Some(reply)=pending.reply.as_ref(){publish(&self.dir,"reply",&format!("{} {reply}\n",pending.host_seq));return;}
+            if let Some(reply)=pending.reply.as_ref(){
+                match pending.op.as_str(){
+                    "link_publish_1"=>self.link_published(1),
+                    "link_publish_2"=>self.link_published(2),
+                    "link_apply_1"|"link_apply_2"=>{self.link_applied();return;},
+                    _=>{},
+                }
+                publish(&self.dir,"reply",&format!("{} {reply}\n",pending.host_seq));return;
+            }
         }
         self.pending=Some(pending);
     }
@@ -371,6 +431,7 @@ impl eframe::App for Host{
         if !self.pending.as_ref().is_some_and(|p|matches!(p.op.as_str(),"finish"|"crash")){self.sync_surfaces();}
         publish(&self.dir,"layout",&layout);self.write_status();
         self.request(ctx);
+        self.link_step();
         ctx.request_repaint_after(Duration::from_millis(40));
     }
     fn on_exit(&mut self,_:Option<&eframe::glow::Context>){
