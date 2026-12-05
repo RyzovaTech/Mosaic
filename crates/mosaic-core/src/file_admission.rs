@@ -1,0 +1,85 @@
+//! Host-side, local file admission. Picker results are explicit one-shot user
+//! selections, not paths supplied by an editor IPC message or project manifest.
+//! Import copies a file into a host-owned directory without overwriting either
+//! original or existing destination. It does not grant arbitrary filesystem access.
+use std::{fs::{self,File,OpenOptions},io::{self,Read,Write},path::{Path,PathBuf}};
+use crate::Workspace;
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum PickPurpose{OpenNative,ImportAsset,SaveNew}
+#[derive(Debug)]
+pub struct SelectedFile{workspace:Workspace,purpose:PickPurpose,path:PathBuf}
+impl SelectedFile{
+    /// Call only in a trusted OS picker result handler. Cancellation produces None.
+    /// This token does not establish an OS-level sandbox.
+    pub fn from_picker(workspace:Workspace,purpose:PickPurpose,path:PathBuf)->io::Result<Self>{
+        if !path.is_absolute()||path.file_name().is_none(){return Err(invalid("absolute selected file required"));}
+        Ok(Self{workspace,purpose,path})
+    }
+    pub fn workspace(&self)->Workspace{self.workspace}
+    pub fn purpose(&self)->PickPurpose{self.purpose}
+    /// Consume the result; actual native save/open still requires a safe session.
+    pub fn into_path(self)->PathBuf{self.path}
+}
+fn invalid(s:&str)->io::Error{io::Error::new(io::ErrorKind::InvalidInput,s)}
+fn portable_name(name:&str)->bool{
+    if name.is_empty()||name.len()>100||name=="."||name==".."||name.ends_with('.')||name.ends_with(' '){return false;}
+    if !name.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_'|b'.'|b' ')){return false;}
+    let stem=name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    !matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL")&&
+        !(stem.len()==4&&(stem.starts_with("COM")||stem.starts_with("LPT"))&&stem.as_bytes()[3].is_ascii_digit())
+}
+/// Only a newly created, exclusively host-owned directory is supported.
+/// Rejects symlink leaves, directories, unsupported destinations, changed lengths
+/// and existing portable-name aliases. File system races outside that trust
+/// boundary require descriptor-relative OS hardening; same-size concurrent
+/// source edits are not fully detectable. No native format validation is implied.
+pub fn import_selected(selection:SelectedFile,package:&Path,name:&str,max_bytes:u64)->io::Result<PathBuf>{
+    if !matches!(selection.purpose,PickPurpose::OpenNative|PickPurpose::ImportAsset)||!portable_name(name)||max_bytes==0||max_bytes==u64::MAX{
+        return Err(invalid("invalid import selection"));
+    }
+    if !package.is_absolute()||!fs::symlink_metadata(package)?.file_type().is_dir(){return Err(invalid("trusted package directory required"));}
+    let package=package.canonicalize()?;
+    if fs::read_dir(&package)?.any(|e|e.map_or(true,|e|e.file_name().to_string_lossy().eq_ignore_ascii_case(name))){
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists,"package entry exists"));
+    }
+    if !fs::symlink_metadata(&selection.path)?.file_type().is_file(){return Err(invalid("selected regular file required"));}
+    let mut source=File::open(&selection.path)?;
+    let before=source.metadata()?;
+    if !before.is_file()||before.len()>max_bytes{return Err(invalid("selected file exceeds import bounds"));}
+    let output=package.join(name);
+    let temp=package.join(format!(".mosaic-import-{}-{name}.tmp",std::process::id()));
+    let mut out=OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    let result=(||{
+        let copied=io::copy(&mut (&mut source).take(max_bytes+1),&mut out)?;
+        let after=source.metadata()?;
+        if copied!=before.len()||copied>max_bytes||after.len()!=before.len()||after.modified()?!=before.modified()?{return Err(invalid("source changed while importing"));}
+        out.flush()?;out.sync_all()?;drop(out);
+        fs::hard_link(&temp,&output)?;
+        Ok::<(),io::Error>(())
+    })();
+    let _=fs::remove_file(&temp);result?;
+    #[cfg(unix)]File::open(&package)?.sync_all()?;
+    Ok(output)
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn selected_file_is_copied_without_overwrite_or_source_mutation(){
+        let root=std::env::temp_dir().join(format!("mosaic-file-import-{}",std::process::id()));
+        fs::create_dir(&root).unwrap();let source=root.join("native.pcraft");fs::write(&source,b"native bytes").unwrap();
+        let dest=root.join("package");fs::create_dir(&dest).unwrap();
+        let pick=||SelectedFile::from_picker(Workspace::Photo,PickPurpose::OpenNative,source.clone()).unwrap();
+        let path=import_selected(pick(),&dest,"art.pcraft",100).unwrap();
+        assert_eq!(fs::read(&path).unwrap(),b"native bytes");assert_eq!(fs::read(&source).unwrap(),b"native bytes");
+        assert!(import_selected(pick(),&dest,"ART.pcraft",100).is_err());
+        assert!(import_selected(pick(),&dest,"../escape",100).is_err());
+        assert!(import_selected(pick(),&dest,"oversize.pcraft",2).is_err());
+        assert!(!dest.join("oversize.pcraft").exists());
+        #[cfg(unix)]{
+            let symlink=root.join("alias.pcraft");std::os::unix::fs::symlink(&source,&symlink).unwrap();
+            let selected=SelectedFile::from_picker(Workspace::Photo,PickPurpose::OpenNative,symlink).unwrap();
+            assert!(import_selected(selected,&dest,"alias.pcraft",100).is_err());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+}

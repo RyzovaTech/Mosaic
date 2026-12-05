@@ -23,9 +23,11 @@ def main():
     parser.add_argument("--lifecycle-only",action="store_true")
     parser.add_argument("--auto-restore",action="store_true")
     parser.add_argument("--live-files-only",action="store_true")
+    parser.add_argument("--link-only",action="store_true")
     args=parser.parse_args()
-    require(sum((args.chooser_only,args.menu_preflight,args.restart_only,args.lifecycle_only,args.auto_restore,args.live_files_only))<=1,"conflicting test modes")
+    require(sum((args.chooser_only,args.menu_preflight,args.restart_only,args.lifecycle_only,args.auto_restore,args.live_files_only,args.link_only))<=1,"conflicting test modes")
     shell,bins,base=(path.resolve(strict=True) for path in (args.shell,args.bins,args.base))
+    if args.link_only:(base/"link-fixture").write_text("private synthetic artwork only\n")
     profile=base/"host-profile";profile.mkdir()
     env=dict(os.environ,MOSAIC_BATCH_DIR=str(base),MOSAIC_PEER_BIN_DIR=str(bins),HOME=str(profile))
     env.pop("WAYLAND_DISPLAY",None)
@@ -171,6 +173,58 @@ def main():
             require(ask("quit",allow_exit=True)==["quit"],"host quit ack")
             require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","clean root exit")
             print("MOSAIC_R12_NATIVE_CHOOSER_PREFLIGHT_PASS",flush=True)
+            return
+        if args.link_only:
+            def pixels(path):
+                result=subprocess.run(["convert",str(path),"-alpha","off","-depth","8","rgb:-"],check=True,capture_output=True,timeout=20)
+                require(len(result.stdout)==64*64*3,"unexpected linked frame dimensions")
+                return result.stdout
+            def compare_revision(revision):
+                source=pixels(base/"linked-assets"/f"revision-{revision}"/"artwork.png")
+                target=pixels(base/"filmcraft"/f"program-{revision}.png")
+                # Native compositing and color conversion may round channels differently.
+                # Check all pixels in the interior, not just a PNG signature or file name.
+                errors=[abs(source[(y*64+x)*3+c]-target[(y*64+x)*3+c])
+                        for y in range(8,56) for x in range(8,56) for c in range(3)]
+                require(sum(errors)/len(errors)<=8 and max(errors)<=20,"Film render does not match Photo artwork")
+                return target
+            def clipboard_to(editor):
+                # Private Xvfb selection owner; no real user clipboard access.
+                owner=subprocess.Popen(["xclip","-selection","clipboard","-in","-quiet"],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                try:
+                    owner.stdin.write(b"Mosaic clipboard fixture");owner.stdin.close()
+                    time.sleep(.15);chord("Control_L","v")
+                    wait(lambda:(base/editor/"clipboard-fixture").is_file(),"OS clipboard delivered to "+editor,seconds=20)
+                    topology(editor)
+                finally:
+                    if owner.poll() is None:owner.terminate()
+                    owner.wait(timeout=5)
+            open_editor("filmcraft");clipboard_to("filmcraft")
+            require(ask("edit")[-2:]==["1","1"],"Film marker")
+            require(ask("save_live")[0]=="live_saved","initial native Film save")
+            open_editor("photocraft");clipboard_to("photocraft")
+            print("MOSAIC_NATIVE_CLIPBOARD_DELIVERY_PASS",flush=True)
+            require(ask("edit")[-2:]==["1","1"],"Photo artwork")
+            click("publish_artwork")
+            wait(lambda:read("link-state")=="pending 1\n","first native chrome publish",seconds=90)
+            select("filmcraft");wait(lambda:read("link-state")=="current 1\n","automatic initial Film import",seconds=90)
+            first=compare_revision(1)
+            require(ask("state")[-2:]==["0","1"],"clean native Film after initial import")
+            select("photocraft");require(ask("link_edit")[0]=="link_edited","second original Photo edit")
+            click("publish_artwork")
+            wait(lambda:read("link-state")=="pending 2\n","second native chrome publish",seconds=90)
+            select("filmcraft");wait(lambda:read("link-state")=="current 2\n","automatic native Film relink",seconds=90)
+            second=compare_revision(2)
+            require(sum(abs(a-b) for a,b in zip(first,second))/len(first)>20,"linked rendered artwork did not change")
+            require(ask("link_reopen")[0]=="link_reopened","reopen actual linked Film file")
+            require(pixels(base/"filmcraft/program-reopened.png")==second,"linked timeline render differs after reopen")
+            require((base/"project-1.mosaic").is_file() and (base/"project-2.mosaic").is_file(),"missing committed project checkpoints")
+            require(ask("state")[-2:]==["0","1"],"Film preserved edits and clean state")
+            finish("filmcraft");select("photocraft");finish("photocraft")
+            wait(lambda:status()==("home",{}),"linked workspaces closed")
+            require(ask("quit",allow_exit=True)==["quit"],"linked project host quit")
+            require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","linked project host clean exit")
+            print("MOSAIC_PHOTO_FILM_NATIVE_LIVE_LINK_PASS",flush=True)
             return
         if args.live_files_only:
             for editor in ("filmcraft","photocraft"):

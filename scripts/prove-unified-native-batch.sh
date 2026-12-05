@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+mode="${1:-full}"
+[[ "$mode" == full || "$mode" == --link-only ]]
 root="$(cd "$(dirname "$0")/.." && pwd)"
 scratch="$(mktemp -d "$RUNNER_TEMP/mosaic-r12-batch.XXXXXX")"
 chmod 700 "$scratch"
@@ -85,6 +87,18 @@ grep -Fx MOSAIC_R13_AUTO_RESTORE_PASS "$scratch/auto-restore.log"
 grep -Fx MOSAIC_R13_AUTO_RESTORE_ADMITTED "$scratch/auto-restore.log"
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/auto-restore.log"
 echo MOSAIC_R13_SAVED_DOCUMENT_GATE_PASS
+mkdir "$scratch/native-link"
+timeout 480s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/native-link" --link-only 2>&1 | tee "$scratch/native-link.log"
+grep -Fx "MOSAIC_NATIVE_LINK_REVISION_PASS 1" "$scratch/native-link.log"
+grep -Fx "MOSAIC_NATIVE_LINK_REVISION_PASS 2" "$scratch/native-link.log"
+grep -Fx MOSAIC_PHOTO_FILM_NATIVE_LIVE_LINK_PASS "$scratch/native-link.log"
+grep -Fx MOSAIC_NATIVE_CLIPBOARD_DELIVERY_PASS "$scratch/native-link.log"
+grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/native-link.log"
+git diff --exit-code -- apps/photocraft apps/filmcraft apps/vectorcraft apps/effectcraft apps/lightcraft apps/designcraft apps/pdfcraft Cargo.lock
+if [[ "$mode" == --link-only ]]; then
+  echo MOSAIC_TWO_EDITOR_NATIVE_LINK_GATE_PASS
+  exit 0
+fi
 for engine in vectorcraft effectcraft lightcraft designcraft pdfcraft; do
   build_peer "$engine"
   echo "MOSAIC_R12_LOCKED_PEER_BUILD_PASS $engine"

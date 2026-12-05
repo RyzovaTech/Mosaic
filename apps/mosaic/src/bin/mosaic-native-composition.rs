@@ -7,7 +7,7 @@ fn main()->eframe::Result{linux::run()}
 #[cfg(target_os="linux")]
 mod linux {
 use eframe::egui;
-use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest};
+use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest,universal_project::{UniversalProject,NodeId,NodeKind,Representation,RefreshPlan},native_interaction::{Interaction,Intent},file_admission::{SelectedFile,PickPurpose,import_selected}};
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use std::{fs,path::{Path,PathBuf},process::{Child,Command,Stdio},time::{Duration,Instant}};
 use x11rb::{connection::Connection,protocol::xproto::*,rust_connection::RustConnection};
@@ -37,7 +37,7 @@ impl Region{
 fn parse_request(s:&str)->(u64,&str){
     let mut fields=s.split_whitespace();let seq=fields.next().expect("sequence").parse().expect("sequence number");
     let op=fields.next().expect("operation");assert!(fields.next().is_none());
-    assert!(matches!(op,"state"|"edit"|"close"|"probe"|"finish"|"quit"|"crash"|"save_live"|"reopen_live"),"unknown fixture operation");
+    assert!(matches!(op,"state"|"edit"|"close"|"probe"|"finish"|"quit"|"crash"|"save_live"|"reopen_live"|"link_edit"|"link_publish_1"|"link_publish_2"|"link_reopen"),"unknown fixture operation");
     (seq,op)
 }
 struct Peer{
@@ -51,10 +51,12 @@ impl Drop for Peer{
     }
 }
 struct Pending{host_seq:u64,peer_seq:u64,w:Workspace,op:String,deadline:Instant,reply:Option<String>}
+struct LinkFixture{project:UniversalProject,photo:NodeId,film:NodeId,inflight:Option<RefreshPlan>}
 struct Host{
     conn:RustConnection,root:u32,window:u32,dir:PathBuf,bins:PathBuf,
     chrome:Chrome,surfaces:SurfaceRegistry,attempts:Attempts,peers:Vec<Peer>,faults:Vec<(Workspace,String)>,chooser:bool,
     region:Region,focus_needed:bool,last_request:u64,pending:Option<Pending>,quitting:bool,
+    link:Option<LinkFixture>,interaction:Interaction,
     saved:SessionManifest,restore_queue:Vec<Workspace>,restore_active:Option<Workspace>,restore_running:bool,
 }
 impl Host{
@@ -84,7 +86,7 @@ impl Host{
             assert!(restore_active.is_some());
         }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,link:None,interaction:Interaction::default(),saved:SessionManifest::default(),restore_queue,restore_active,restore_running}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -117,7 +119,11 @@ impl Host{
                 _=>return Err("unsupported restart fixture".into()),
             };
             let inputs=dir.join("restored-input");fs::create_dir(&inputs)?;
-            for name in names{fs::copy(restart.join(name),inputs.join(name))?;}
+            for name in names{
+                // Explicit fixed fixture paths stand in for the trusted picker result.
+                let selection=SelectedFile::from_picker(w,PickPurpose::OpenNative,restart.join(name))?;
+                import_selected(selection,&inputs,name,128*1024*1024)?;
+            }
         }
         let profile=dir.join("profile");fs::create_dir(&profile)?;
         let binary=self.bins.join(slug(w)).canonicalize()?;
@@ -142,7 +148,7 @@ impl Host{
     fn lose(&mut self,i:usize,message:String){
         let p=self.peers.remove(i);
         self.attempts.lost(p.attempt).unwrap();
-        if let Some(id)=p.id{self.surfaces.abandon(id).unwrap();}
+        if let Some(id)=p.id{self.interaction.owner_lost(id);self.surfaces.abandon(id).unwrap();}
         if let Ok(cookie)=self.conn.destroy_window(p.slot){let _=cookie.check();}
         self.faults.retain(|(w,_)|*w!=p.w);
         self.faults.push((p.w,message));
@@ -212,6 +218,7 @@ impl Host{
             if visible&&p.ready{focused=p.id;native_focus=Some(xid);}
         }
         self.surfaces.focus(focused).unwrap();
+        let _cancelled_ime=self.interaction.set_focus(focused).expect("fixture has no open native dialog");
         if self.focus_needed{
             if let Some(xid)=native_focus{
                 self.conn.set_input_focus(InputFocus::PARENT,xid,x11rb::CURRENT_TIME).unwrap().check().unwrap();self.focus_needed=false;
@@ -230,6 +237,55 @@ impl Host{
             println!("MOSAIC_R13_AUTO_RESTORE_ADMITTED");
         }
     }
+    // The original Film UI remains the authoritative editing session. This fixture
+    // schedules a refresh only while its target is active, not while a hidden editor
+    // may be suspended. No generic arbitrary path or command is accepted.
+    fn link_step(&mut self){
+        if self.pending.is_some()||self.active()!=Some(Workspace::Film){return;}
+        let Some(link)=self.link.as_mut() else{return};
+        if link.inflight.is_some(){return;}
+        let Some(plan)=link.project.ready_updates().into_iter().next() else{return};
+        assert_eq!(plan.target(),link.film);assert_eq!(plan.inputs().len(),1);
+        let revision=plan.inputs()[0].revision;
+        assert!(matches!(revision,1|2));link.project.validate_refresh(&plan).unwrap();
+        let Some(p)=self.peers.iter_mut().find(|p|p.w==Workspace::Film&&p.ready) else{return};
+        if self.surfaces.accepts_input(p.id.unwrap()).is_err(){return;}
+        p.seq+=1;let op=format!("link_apply_{revision}");
+        publish(&p.dir,"request",&format!("{} {op}\n",p.seq));
+        link.inflight=Some(plan);
+        self.pending=Some(Pending{host_seq:0,peer_seq:p.seq,w:Workspace::Film,op,deadline:Instant::now()+Duration::from_secs(75),reply:None});
+    }
+    fn link_published(&mut self,revision:u64){
+        assert!(self.dir.join("link-fixture").is_file());
+        assert!(self.dir.join(format!("photocraft/source-{revision}.pcraft")).is_file());
+        assert!(self.dir.join(format!("linked-assets/revision-{revision}/artwork.png")).is_file());
+        if revision==1{
+            assert!(self.link.is_none()&&self.dir.join("filmcraft/live-save.fcproj").is_file());
+            let mut project=UniversalProject::new(0x4c494e4b,"Native linked campaign").unwrap();
+            let photo=project.register(NodeKind::Document(Workspace::Photo),"Artwork","photocraft/source-1.pcraft").unwrap();
+            let film=project.register(NodeKind::Document(Workspace::Film),"Film","filmcraft/live-save.fcproj").unwrap();
+            project.link_live(photo,film,Representation::Png).unwrap();
+            self.link=Some(LinkFixture{project,photo,film,inflight:None});
+        }else{
+            let link=self.link.as_mut().unwrap();
+            assert!(link.inflight.is_none()&&link.project.export_ready(link.film).unwrap());
+            link.project.relocate(link.photo,"Artwork","photocraft/source-2.pcraft").unwrap();
+            assert_eq!(link.project.record_commit(link.photo,1).unwrap(),2);
+        }
+        publish(&self.dir,"link-state",&format!("pending {revision}\n"));
+    }
+    fn link_applied(&mut self){
+        let link=self.link.as_mut().unwrap();let plan=link.inflight.take().unwrap();
+        let revision=plan.inputs()[0].revision;
+        assert!(self.dir.join(format!("filmcraft/program-{revision}.png")).is_file());
+        assert!(self.dir.join(format!("filmcraft/linked-{revision}.fcproj")).is_file());
+        link.project.acknowledge_refresh(&plan).unwrap();
+        link.project.relocate(link.film,"Film",&format!("filmcraft/linked-{revision}.fcproj")).unwrap();
+        assert!(link.project.export_ready(link.film).unwrap());
+        link.project.write_checkpoint(&self.dir.join(format!("project-{revision}.mosaic"))).unwrap();
+        publish(&self.dir,"link-state",&format!("current {revision}\n"));
+        println!("MOSAIC_NATIVE_LINK_REVISION_PASS {revision}");
+    }
     fn request(&mut self,ctx:&egui::Context){
         if self.pending.is_some(){return;}
         let Some(req)=bounded(&self.dir,"request",64) else{return};
@@ -244,7 +300,11 @@ impl Host{
             self.quitting=true;publish(&self.dir,"reply",&format!("{seq} quit\n"));ctx.send_viewport_cmd(egui::ViewportCommand::Close);return;
         }
         let w=self.active().expect("active editor");
+        if op.starts_with("link_"){assert!(self.dir.join("link-fixture").is_file());assert_eq!(w,if op=="link_reopen"{Workspace::Film}else{Workspace::Photo});}
         let p=self.peers.iter_mut().find(|p|p.w==w&&p.ready).expect("ready native editor");
+        if let Some(intent)=match op{"save_live"|"link_publish_1"|"link_publish_2"=>Some(Intent::SaveAs),"reopen_live"|"link_reopen"=>Some(Intent::Open),"finish"|"close"=>Some(Intent::Close),_=>None}{
+            assert_eq!(self.interaction.route(intent).unwrap().owner,p.id.unwrap());
+        }
         self.surfaces.accepts_input(p.id.unwrap()).expect("active surface");
         if op=="crash"{
             // Synthetic CI fault injection only: never terminate a production document owner.
@@ -269,9 +329,9 @@ impl Host{
                 let fields:Vec<_>=reply.split_whitespace().collect();
                 assert_eq!(fields.len(),7,"native reply shape");
                 if fields[0].parse::<u64>().unwrap()==pending.peer_seq{
-                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","probe"=>fields[1],_=>unreachable!()};
+                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>"link_applied","link_reopen"=>"link_reopened","probe"=>fields[1],_=>unreachable!()};
                     assert_eq!(fields[1],expected);
-                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"));
+                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"link_edited"|"link_published"|"link_applied"|"link_reopened"));
                     for field in &fields[2..]{let _:u64=field.parse().unwrap();}
                     pending.reply=Some(fields[1..].join(" "));
                 }
@@ -295,7 +355,7 @@ impl Host{
                     }
                 }
                 self.attempts.closed(p.attempt).unwrap();
-                self.surfaces.detach(p.id.unwrap()).unwrap();
+                self.interaction.owner_lost(p.id.unwrap());self.surfaces.detach(p.id.unwrap()).unwrap();
                 self.conn.destroy_window(p.slot).unwrap().check().unwrap();
                 println!("MOSAIC_R12_CLEAN_EXIT_PASS {}",slug(p.w));
                 self.peers.remove(i);self.chrome.close(pending.w,CloseState::EmptyAndIdle).unwrap();
@@ -303,7 +363,15 @@ impl Host{
             }
         }else{
             if let Some(status)=p.child.try_wait().unwrap(){self.pending=Some(pending);self.lose(i,format!("Editor exited during request ({status})."));return;}
-            if let Some(reply)=pending.reply.as_ref(){publish(&self.dir,"reply",&format!("{} {reply}\n",pending.host_seq));return;}
+            if let Some(reply)=pending.reply.as_ref(){
+                match pending.op.as_str(){
+                    "link_publish_1"=>self.link_published(1),
+                    "link_publish_2"=>self.link_published(2),
+                    "link_apply_1"|"link_apply_2"=>{self.link_applied();return;},
+                    _=>{},
+                }
+                if pending.host_seq!=0{publish(&self.dir,"reply",&format!("{} {reply}\n",pending.host_seq));}return;
+            }
         }
         self.pending=Some(pending);
     }
@@ -326,7 +394,7 @@ impl eframe::App for Host{
         self.poll_pending();
         self.poll_attach();
         self.restore_step();
-        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;
+        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
             ui.horizontal_wrapped(|ui|{
                 ui.heading("Mosaic");
@@ -339,6 +407,15 @@ impl eframe::App for Host{
                 let r=ui.add_enabled(self.peers.len()<Workspace::ALL.len()&&self.pending.is_none(),egui::Button::new("+ Workspace"));record(&mut layout,"plus",&r,ppp);
                 if r.clicked(){self.chooser=!self.chooser;}
                 ui.label("Native composition • private fixture");
+                if self.dir.join("link-fixture").is_file(){
+                    let revision=if self.link.is_none(){1}else{2};
+                    let available=self.active()==Some(Workspace::Photo)&&self.pending.is_none()&&
+                        self.peers.iter().any(|p|p.w==Workspace::Photo&&p.ready)&&
+                        self.link.as_ref().is_none_or(|l|l.project.node(l.photo).unwrap().revision()==1&&l.project.export_ready(l.film).unwrap());
+                    let r=ui.add_enabled(available,egui::Button::new("Publish artwork"));record(&mut layout,"publish_artwork",&r,ppp);
+                    if r.clicked(){chrome_publish=Some(revision);}
+                    if let Some(l)=&self.link{ui.label(if l.project.export_ready(l.film).unwrap(){"Link current"}else{"Link pending"});}
+                }
             });
             if self.chooser{
                 ui.horizontal_wrapped(|ui|{
@@ -371,6 +448,15 @@ impl eframe::App for Host{
         if !self.pending.as_ref().is_some_and(|p|matches!(p.op.as_str(),"finish"|"crash")){self.sync_surfaces();}
         publish(&self.dir,"layout",&layout);self.write_status();
         self.request(ctx);
+        if let Some(revision)=chrome_publish{
+            if self.pending.is_none(){
+                let routed=self.interaction.route(Intent::SaveAs).unwrap();assert_eq!(routed.owner.workspace,Workspace::Photo);
+                let p=self.peers.iter_mut().find(|p|p.id==Some(routed.owner)&&p.ready).unwrap();
+                p.seq+=1;let op=format!("link_publish_{revision}");publish(&p.dir,"request",&format!("{} {op}\n",p.seq));
+                self.pending=Some(Pending{host_seq:0,peer_seq:p.seq,w:Workspace::Photo,op,deadline:Instant::now()+Duration::from_secs(75),reply:None});
+            }
+        }
+        self.link_step();
         ctx.request_repaint_after(Duration::from_millis(40));
     }
     fn on_exit(&mut self,_:Option<&eframe::glow::Context>){

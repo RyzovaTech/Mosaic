@@ -26,6 +26,10 @@ trait NativeEditor: Sized {
     fn verify_fixture(&mut self,ctx:&Context,dir:&Path);
     fn close_restored(&mut self){panic!("not a restart fixture");}
     fn live_file(&mut self,_:FileOperation,_:&Path)->Result<(),FileFault>{Err(FileFault::Unsupported)}
+    fn link_edit(&mut self){panic!("unsupported fixture source");}
+    fn link_publish(&mut self,_:&Path,_:u64){panic!("unsupported fixture source");}
+    fn link_apply(&mut self,_:&Path,_:u64){panic!("unsupported fixture target");}
+    fn link_reopen(&mut self,_:&Path){panic!("unsupported fixture target");}
     fn shutdown(&mut self);
 }
 fn publish(dir:&Path,name:&str,value:&str){
@@ -59,6 +63,16 @@ impl Peer {
             "edit"=>{assert!(!self.edited);self.editor.edit();self.editor.assert_edited();assert!(NativeEditor::dirty(&self.editor));self.edited=true;"edited"},
             "close"=>{assert!(NativeEditor::dirty(&self.editor),"test must exercise dirty refusal");"refused"},
             "probe"=>self.editor.gesture(),
+            "link_edit"|"link_publish_1"|"link_publish_2"|"link_apply_1"|"link_apply_2"|"link_reopen"=>{
+                assert!(self.dir.parent().unwrap().join("link-fixture").is_file()&&self.edited,"private edited link fixture only");
+                match op{
+                    "link_edit"=>{self.editor.link_edit();"link_edited"},
+                    "link_publish_1"|"link_publish_2"=>{self.editor.link_publish(&self.dir,if op.ends_with('1'){1}else{2});"link_published"},
+                    "link_apply_1"|"link_apply_2"=>{self.editor.link_apply(&self.dir,if op.ends_with('1'){1}else{2});"link_applied"},
+                    "link_reopen"=>{self.editor.link_reopen(&self.dir);"link_reopened"},
+                    _=>unreachable!(),
+                }
+            },
             "save_live"|"reopen_live"=>{
                 let name=match Editor::WORKSPACE{Workspace::Photo=>"live-save.pcraft",Workspace::Film=>"live-save.fcproj",_=>panic!("unsupported live file fixture")};
                 let op=if op=="save_live"{FileOperation::SaveNew}else{FileOperation::ReopenSaved};
@@ -81,6 +95,13 @@ impl App for Peer{
     fn raw_input_hook(&mut self,ctx:&Context,raw:&mut RawInput){
         self.pointer+=raw.events.iter().filter(|event|matches!(event,egui::Event::PointerMoved(_)|egui::Event::PointerButton{..})).count() as u64;
         self.keys+=raw.events.iter().filter(|event|matches!(event,egui::Event::Key{..})).count() as u64;
+        // Verify a real OS clipboard text paste reached the original focused
+        // peer. Only the exact synthetic fixture marker is acknowledged; no
+        // arbitrary user clipboard contents are collected or written.
+        if self.dir.parent().unwrap().join("link-fixture").is_file()&&
+            raw.events.iter().any(|event|matches!(event,egui::Event::Paste(text) if text=="Mosaic clipboard fixture")){
+            publish(&self.dir,"clipboard-fixture","received\n");
+        }
         self.editor.raw(ctx,raw);
     }
     fn logic(&mut self,ctx:&Context,frame:&mut Frame){
