@@ -65,6 +65,14 @@ grep -Fx MOSAIC_MENU_PREFLIGHT_PASS "$scratch/menu-preflight.log"
 grep -Fx MOSAIC_R12_PHOTO_FILM_POINTER_MENUS_PASS "$scratch/menu-preflight.log"
 grep -Fx MOSAIC_R12_PHOTO_FILM_SWITCH_COMMANDS_PASS "$scratch/menu-preflight.log"
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/menu-preflight.log"
+# Photo/Film preflight saved both native documents; fail early on fresh-process restoration.
+mkdir -p "$scratch/restart-preflight/restart-fixtures"
+cp "$scratch/menu-preflight/photocraft/composition.pcraft" "$scratch/menu-preflight/photocraft/photo-pixels.bin" \
+  "$scratch/menu-preflight/filmcraft/composition.fcproj" "$scratch/restart-preflight/restart-fixtures/"
+timeout 240s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/restart-preflight" --restart-only 2>&1 | tee "$scratch/restart-preflight.log"
+grep -Fx MOSAIC_R12_FRESH_PROCESS_DOCUMENT_REOPEN_PASS "$scratch/restart-preflight.log"
+grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/restart-preflight.log"
+echo MOSAIC_RESTART_PREFLIGHT_PASS
 for engine in vectorcraft effectcraft lightcraft designcraft pdfcraft; do
   build_peer "$engine"
   echo "MOSAIC_R12_LOCKED_PEER_BUILD_PASS $engine"
