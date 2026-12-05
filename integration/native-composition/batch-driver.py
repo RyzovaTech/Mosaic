@@ -155,6 +155,9 @@ def main():
     try:
         host=d.create_resource_object("window",int(wait(lambda:read("root"),"Rust root handle")))
         wait(lambda:bool(read("layout")),"Rust host layout")
+        # The host publishes layout during its first frame, before the X11 window is mapped.
+        # Wait for the real mapping acknowledgment, not merely a metadata record.
+        wait(lambda:host.get_attributes().map_state==X.IsViewable,"viewable Rust host before any topology assertion")
         if args.chooser_only:
             wait(lambda:host.get_attributes().map_state==X.IsViewable,"viewable Rust host")
             topology("home")

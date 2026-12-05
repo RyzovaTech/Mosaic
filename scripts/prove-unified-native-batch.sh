@@ -66,6 +66,25 @@ grep -Fx MOSAIC_MENU_PREFLIGHT_PASS "$scratch/menu-preflight.log"
 grep -Fx MOSAIC_R12_PHOTO_FILM_POINTER_MENUS_PASS "$scratch/menu-preflight.log"
 grep -Fx MOSAIC_R12_PHOTO_FILM_SWITCH_COMMANDS_PASS "$scratch/menu-preflight.log"
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/menu-preflight.log"
+# Photo/Film preflight saved both native documents; fail early on fresh-process restoration.
+mkdir -p "$scratch/restart-preflight/restart-fixtures"
+cp "$scratch/menu-preflight/photocraft/composition.pcraft" "$scratch/menu-preflight/photocraft/photo-pixels.bin" \
+  "$scratch/menu-preflight/filmcraft/composition.fcproj" "$scratch/restart-preflight/restart-fixtures/"
+timeout 240s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/restart-preflight" --restart-only 2>&1 | tee "$scratch/restart-preflight.log"
+grep -Fx MOSAIC_R12_FRESH_PROCESS_DOCUMENT_REOPEN_PASS "$scratch/restart-preflight.log"
+grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/restart-preflight.log"
+echo MOSAIC_RESTART_PREFLIGHT_PASS
+mkdir "$scratch/live-files"
+timeout 360s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/live-files" --live-files-only 2>&1 | tee "$scratch/live-files.log"
+grep -Fx MOSAIC_R13_LIVE_FILE_SERVICE_PASS "$scratch/live-files.log"
+mkdir -p "$scratch/auto-restore/restart-fixtures"
+cp "$scratch/live-files/session.manifest" "$scratch/live-files/photocraft/composition.pcraft" "$scratch/live-files/photocraft/photo-pixels.bin" \
+  "$scratch/live-files/filmcraft/composition.fcproj" "$scratch/auto-restore/restart-fixtures/"
+timeout 420s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/auto-restore" --auto-restore 2>&1 | tee "$scratch/auto-restore.log"
+grep -Fx MOSAIC_R13_AUTO_RESTORE_PASS "$scratch/auto-restore.log"
+grep -Fx MOSAIC_R13_AUTO_RESTORE_ADMITTED "$scratch/auto-restore.log"
+grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/auto-restore.log"
+echo MOSAIC_R13_SAVED_DOCUMENT_GATE_PASS
 for engine in vectorcraft effectcraft lightcraft designcraft pdfcraft; do
   build_peer "$engine"
   echo "MOSAIC_R12_LOCKED_PEER_BUILD_PASS $engine"
@@ -97,14 +116,3 @@ grep -Fx MOSAIC_R13_SEVEN_CONCURRENT_PASS "$scratch/lifecycle.log"
 grep -Fx MOSAIC_R13_LIFECYCLE_PASS "$scratch/lifecycle.log"
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/lifecycle.log"
 echo MOSAIC_R13_NATIVE_LIFECYCLE_GATE_PASS
-mkdir "$scratch/live-files"
-timeout 360s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/live-files" --live-files-only 2>&1 | tee "$scratch/live-files.log"
-grep -Fx MOSAIC_R13_LIVE_FILE_SERVICE_PASS "$scratch/live-files.log"
-mkdir -p "$scratch/auto-restore/restart-fixtures"
-cp "$scratch/live-files/session.manifest" "$scratch/live-files/photocraft/composition.pcraft" "$scratch/live-files/photocraft/photo-pixels.bin" \
-  "$scratch/live-files/filmcraft/composition.fcproj" "$scratch/auto-restore/restart-fixtures/"
-timeout 420s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/auto-restore" --auto-restore 2>&1 | tee "$scratch/auto-restore.log"
-grep -Fx MOSAIC_R13_AUTO_RESTORE_PASS "$scratch/auto-restore.log"
-grep -Fx MOSAIC_R13_AUTO_RESTORE_ADMITTED "$scratch/auto-restore.log"
-grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/auto-restore.log"
-echo MOSAIC_R13_SAVED_DOCUMENT_GATE_PASS
