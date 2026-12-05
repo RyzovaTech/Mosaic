@@ -97,3 +97,10 @@ timeout 240s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/pyth
 grep -Fx MOSAIC_R12_FRESH_PROCESS_DOCUMENT_REOPEN_PASS "$scratch/restart.log"
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/restart.log"
 echo MOSAIC_R12_BATCH_GATE_PASS
+mkdir "$scratch/lifecycle"
+timeout 600s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/lifecycle" --lifecycle-only 2>&1 | tee "$scratch/lifecycle.log"
+grep -Fx MOSAIC_R13_REOPEN_AND_LOSS_PASS "$scratch/lifecycle.log"
+grep -Fx MOSAIC_R13_SEVEN_CONCURRENT_PASS "$scratch/lifecycle.log"
+grep -Fx MOSAIC_R13_LIFECYCLE_PASS "$scratch/lifecycle.log"
+grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/lifecycle.log"
+echo MOSAIC_R13_NATIVE_LIFECYCLE_GATE_PASS

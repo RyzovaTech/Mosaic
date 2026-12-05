@@ -7,7 +7,7 @@ fn main()->eframe::Result{linux::run()}
 #[cfg(target_os="linux")]
 mod linux {
 use eframe::egui;
-use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent}};
+use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts}};
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use std::{fs,path::{Path,PathBuf},process::{Child,Command,Stdio},time::{Duration,Instant}};
 use x11rb::{connection::Connection,protocol::xproto::*,rust_connection::RustConnection};
@@ -37,11 +37,11 @@ impl Region{
 fn parse_request(s:&str)->(u64,&str){
     let mut fields=s.split_whitespace();let seq=fields.next().expect("sequence").parse().expect("sequence number");
     let op=fields.next().expect("operation");assert!(fields.next().is_none());
-    assert!(matches!(op,"state"|"edit"|"close"|"probe"|"finish"|"quit"),"unknown fixture operation");
+    assert!(matches!(op,"state"|"edit"|"close"|"probe"|"finish"|"quit"|"crash"),"unknown fixture operation");
     (seq,op)
 }
 struct Peer{
-    w:Workspace,dir:PathBuf,child:Child,slot:u32,xid:Option<u32>,id:Option<SurfaceId>,
+    w:Workspace,attempt:Attempt,dir:PathBuf,child:Child,slot:u32,xid:Option<u32>,id:Option<SurfaceId>,
     started:Instant,ready:bool,seq:u64,mapped:bool,region:Option<Region>,
 }
 impl Drop for Peer{
@@ -53,7 +53,7 @@ impl Drop for Peer{
 struct Pending{host_seq:u64,peer_seq:u64,w:Workspace,op:String,deadline:Instant,reply:Option<String>}
 struct Host{
     conn:RustConnection,root:u32,window:u32,dir:PathBuf,bins:PathBuf,
-    chrome:Chrome,surfaces:SurfaceRegistry,peers:Vec<Peer>,chooser:bool,
+    chrome:Chrome,surfaces:SurfaceRegistry,attempts:Attempts,peers:Vec<Peer>,faults:Vec<(Workspace,String)>,chooser:bool,
     region:Region,focus_needed:bool,last_request:u64,pending:Option<Pending>,quitting:bool,
 }
 impl Host{
@@ -66,41 +66,84 @@ impl Host{
         let root=conn.setup().roots[screen].root;
         assert_eq!(conn.query_tree(window).unwrap().reply().unwrap().parent,root,"private display without window manager required");
         publish(&dir,"root",&format!("{window}\n"));
-        Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),
-            peers:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false}
+        Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
         if self.peers.iter().any(|p|p.w==w){self.chrome.open(w).unwrap();self.focus_needed=true;return;}
-        assert!(self.peers.len()<2,"private experiment admits at most two live peers");
-        let dir=self.dir.join(slug(w));fs::create_dir(&dir).expect("fresh peer directory");
-        // Only these fixed synthetic inputs cross into the second process.
+        // One attempt per workspace, not the previous global two-peer limit.
+        let attempt=self.attempts.start(w).expect("new workspace attempt");
+        self.chrome.open(w).unwrap();self.focus_needed=true;
+        self.faults.retain(|(kind,_)|*kind!=w);
+        match self.launch(attempt){
+            Ok(peer)=>{
+                let name=peer.dir.file_name().unwrap().to_str().unwrap();
+                publish(&self.dir,&format!("directory-{}",slug(w)),name);
+                self.peers.push(peer);
+            }
+            Err(err)=>{
+                self.attempts.lost(attempt).unwrap();
+                self.faults.push((w,format!("Could not start editor: {err}")));
+            }
+        }
+    }
+    fn launch(&self,attempt:Attempt)->Result<Peer,Box<dyn std::error::Error>>{
+        let w=attempt.workspace;
+        let name=if attempt.generation==1{slug(w).to_owned()}else{format!("{}-{}",slug(w),attempt.generation)};
+        let dir=self.dir.join(name);fs::create_dir(&dir)?;
         let restart=self.dir.join("restart-fixtures");
         if restart.is_dir(){
             let names:&[&str]=match w{
                 Workspace::Photo=>&["composition.pcraft","photo-pixels.bin"],
                 Workspace::Film=>&["composition.fcproj"],
-                _=>panic!("unsupported restart fixture"),
+                _=>return Err("unsupported restart fixture".into()),
             };
-            let inputs=dir.join("restored-input");fs::create_dir(&inputs).unwrap();
-            for name in names{fs::copy(restart.join(name),inputs.join(name)).unwrap();}
+            let inputs=dir.join("restored-input");fs::create_dir(&inputs)?;
+            for name in names{fs::copy(restart.join(name),inputs.join(name))?;}
         }
-        let profile=dir.join("profile");fs::create_dir(&profile).unwrap();
-        let slot=self.conn.generate_id().unwrap();
-        self.conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT,slot,self.window,self.region.x,self.region.y,self.region.w,self.region.h,0,
-            WindowClass::INPUT_OUTPUT,x11rb::COPY_FROM_PARENT,&CreateWindowAux::new().background_pixel(0x111111)).unwrap().check().unwrap();
-        let binary=self.bins.join(slug(w)).canonicalize().expect("trusted staged peer binary");
-        assert!(binary.starts_with(&self.bins)&&binary.is_file());
-        let log=fs::File::create(dir.join("peer.log")).unwrap();
+        let profile=dir.join("profile");fs::create_dir(&profile)?;
+        let binary=self.bins.join(slug(w)).canonicalize()?;
+        if !binary.starts_with(&self.bins)||!binary.is_file(){return Err("invalid staged binary".into());}
+        let log=fs::File::create(dir.join("peer.log"))?;
         let mut cmd=Command::new(binary);
         cmd.arg("--private-composition-peer").env("MOSAIC_PEER_DIR",&dir).env("HOME",&profile).env_remove("WAYLAND_DISPLAY")
-            .env("WGPU_BACKEND","vulkan").stdin(Stdio::null()).stdout(Stdio::from(log.try_clone().unwrap())).stderr(Stdio::from(log));
+            .env("WGPU_BACKEND","vulkan").stdin(Stdio::null()).stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
         for (key,name) in [("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_CACHE_HOME","cache"),("XDG_STATE_HOME","state"),("TMPDIR","tmp")]{
-            let path=profile.join(name);fs::create_dir(&path).unwrap();cmd.env(key,path);
+            let path=profile.join(name);fs::create_dir(&path)?;cmd.env(key,path);
         }
-        let child=cmd.spawn().expect("start private original peer");
-        self.peers.push(Peer{w,dir,child,slot,xid:None,id:None,started:Instant::now(),ready:false,seq:0,mapped:false,region:None});
-        self.chrome.open(w).unwrap();self.focus_needed=true;
+        let slot=self.conn.generate_id()?;
+        self.conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT,slot,self.window,self.region.x,self.region.y,self.region.w,self.region.h,0,
+            WindowClass::INPUT_OUTPUT,x11rb::COPY_FROM_PARENT,&CreateWindowAux::new().background_pixel(0x111111))?.check()?;
+        let child=match cmd.spawn(){
+            Ok(child)=>child,
+            Err(err)=>{let _=self.conn.destroy_window(slot).and_then(|c|{let _=c.check();Ok(())});return Err(err.into());}
+        };
+        Ok(Peer{w,attempt,dir,child,slot,xid:None,id:None,started:Instant::now(),ready:false,seq:0,mapped:false,region:None})
+    }
+    // Called only after try_wait observed termination. Do not turn loss into clean close.
+    fn lose(&mut self,i:usize,message:String){
+        let p=self.peers.remove(i);
+        self.attempts.lost(p.attempt).unwrap();
+        if let Some(id)=p.id{self.surfaces.abandon(id).unwrap();}
+        if let Ok(cookie)=self.conn.destroy_window(p.slot){let _=cookie.check();}
+        self.faults.retain(|(w,_)|*w!=p.w);
+        self.faults.push((p.w,message));
+        if let Some(q)=self.pending.take(){
+            if q.w==p.w{publish(&self.dir,"reply",&format!("{} lost\n",q.host_seq));}
+            else{self.pending=Some(q);}
+        }
+        self.focus_needed=true;
+        println!("MOSAIC_R13_PEER_LOST {}",slug(p.w));
+    }
+    fn poll_losses(&mut self){
+        let mut lost=Vec::new();
+        for (i,p) in self.peers.iter_mut().enumerate(){
+            // The command handler validates acknowledged exits and handles failed exits.
+            if self.pending.as_ref().is_some_and(|q|q.w==p.w&&q.op=="finish"){continue;}
+            if let Ok(Some(status))=p.child.try_wait(){lost.push((i,format!("Editor exited ({status}). Unsaved changes may be lost. Retry starts a fresh fixture.")));}
+        }
+        for (i,message) in lost.into_iter().rev(){self.lose(i,message);}
     }
     fn set_page(&mut self,page:Page){self.chrome.focus(page).unwrap();self.chooser=false;self.focus_needed=true;}
     fn poll_attach(&mut self){
@@ -108,7 +151,7 @@ impl Host{
         for p in &mut self.peers{
             if p.xid.is_some(){continue;}
             assert!(p.started.elapsed()<Duration::from_secs(75),"native peer startup timed out");
-            assert!(p.child.try_wait().unwrap().is_none(),"native peer exited before attachment");
+            if p.child.try_wait().unwrap().is_some(){continue;}
             let Some(s)=bounded(&p.dir,"xid",32) else{continue};
             let xid:u32=s.trim().parse().expect("valid native XID");assert!(xid!=0&&xid!=self.window);
             assert_eq!(self.conn.query_tree(xid).unwrap().reply().unwrap().parent,self.root);
@@ -128,7 +171,7 @@ impl Host{
             if !p.ready && p.xid.is_some(){
                 assert!(p.started.elapsed()<Duration::from_secs(100),"original UI first frame timeout");
                 p.ready=bounded(&p.dir,"drawn",16).is_some();
-                if p.ready{self.focus_needed=true;}
+                if p.ready{self.attempts.ready(p.attempt).unwrap();self.focus_needed=true;}
             }
         }
     }
@@ -155,7 +198,7 @@ impl Host{
         if self.focus_needed{
             if let Some(xid)=native_focus{
                 self.conn.set_input_focus(InputFocus::PARENT,xid,x11rb::CURRENT_TIME).unwrap().check().unwrap();self.focus_needed=false;
-            }else if active.is_none(){
+            }else if active.is_none()||self.faults.iter().any(|(w,_)|Some(*w)==active){
                 self.conn.set_input_focus(InputFocus::PARENT,self.window,x11rb::CURRENT_TIME).unwrap().check().unwrap();self.focus_needed=false;
             }
         }
@@ -174,6 +217,11 @@ impl Host{
         let w=self.active().expect("active editor");
         let p=self.peers.iter_mut().find(|p|p.w==w&&p.ready).expect("ready native editor");
         self.surfaces.accepts_input(p.id.unwrap()).expect("active surface");
+        if op=="crash"{
+            // Synthetic CI fault injection only: never terminate a production document owner.
+            p.child.kill().expect("inject private fixture process loss");
+            self.pending=Some(Pending{host_seq:seq,peer_seq:p.seq,w,op:op.into(),deadline:Instant::now()+Duration::from_secs(20),reply:None});return;
+        }
         let peer_op=if op=="finish"{
             if p.dir.join("restored-input").is_dir(){"restored_close"}
             else if matches!(w,Workspace::Photo|Workspace::Film){"save_close"}else{"verify_close"}
@@ -186,6 +234,7 @@ impl Host{
         assert!(Instant::now()<pending.deadline,"native command/exit timeout");
         let i=self.peers.iter().position(|p|p.w==pending.w).expect("pending peer");
         let p=&mut self.peers[i];
+        if pending.op=="crash"{self.pending=Some(pending);return;}
         if pending.reply.is_none(){
             if let Some(reply)=bounded(&p.dir,"reply",160){
                 let fields:Vec<_>=reply.split_whitespace().collect();
@@ -201,9 +250,12 @@ impl Host{
         }
         if pending.op=="finish"{
             if let Some(status)=p.child.try_wait().unwrap(){
-                assert!(status.success(),"native editor exit failure");assert_eq!(bounded(&p.dir,"exit",16).as_deref(),Some("clean\n"));
+                if !status.success()||bounded(&p.dir,"exit",16).as_deref()!=Some("clean\n")||pending.reply.is_none(){
+                    self.pending=Some(pending);self.lose(i,format!("Editor exited without clean acknowledgment ({status})."));return;
+                }
                 // The app verified and closed its fixture before acknowledging shutdown.
                 let reply=pending.reply.as_ref().expect("missing native completion");
+                self.attempts.closed(p.attempt).unwrap();
                 self.surfaces.detach(p.id.unwrap()).unwrap();
                 self.conn.destroy_window(p.slot).unwrap().check().unwrap();
                 println!("MOSAIC_R12_CLEAN_EXIT_PASS {}",slug(p.w));
@@ -211,7 +263,7 @@ impl Host{
                 self.focus_needed=true;publish(&self.dir,"reply",&format!("{} {reply}\n",pending.host_seq));return;
             }
         }else{
-            assert!(p.child.try_wait().unwrap().is_none(),"native peer died");
+            if let Some(status)=p.child.try_wait().unwrap(){self.pending=Some(pending);self.lose(i,format!("Editor exited during request ({status})."));return;}
             if let Some(reply)=pending.reply.as_ref(){publish(&self.dir,"reply",&format!("{} {reply}\n",pending.host_seq));return;}
         }
         self.pending=Some(pending);
@@ -231,12 +283,8 @@ impl eframe::App for Host{
     fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){
         if self.quitting{return;}
         if ctx.input(|i|i.viewport().close_requested()){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);}
+        self.poll_losses();
         self.poll_pending();
-        // Never query a native window after its owner has exited.
-        for p in &mut self.peers{
-            if self.pending.as_ref().is_some_and(|q|q.w==p.w&&q.op=="finish"){continue;}
-            assert!(p.child.try_wait().unwrap().is_none(),"unexpected original editor exit");
-        }
         self.poll_attach();
         let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
@@ -248,7 +296,7 @@ impl eframe::App for Host{
                     let r=ui.selectable_label(self.active()==Some(w),w.name());record(&mut layout,&format!("tab_{}",slug(w)),&r,ppp);
                     if r.clicked(){page=Some(Page::Editor(w));}
                 }
-                let r=ui.add_enabled(self.peers.len()<2&&self.pending.is_none(),egui::Button::new("+ Workspace"));record(&mut layout,"plus",&r,ppp);
+                let r=ui.add_enabled(self.peers.len()<Workspace::ALL.len()&&self.pending.is_none(),egui::Button::new("+ Workspace"));record(&mut layout,"plus",&r,ppp);
                 if r.clicked(){self.chooser=!self.chooser;}
                 ui.label("Native composition • private fixture");
             });
@@ -263,16 +311,24 @@ impl eframe::App for Host{
         });
         if self.pending.is_none(){
             if let Some(page)=page{self.set_page(page);}
-            if let Some(w)=open{self.open(w);self.chooser=false;}
+            if let Some(w)=open.take(){self.open(w);self.chooser=false;}
         }
         egui::CentralPanel::default().show(ctx,|ui|{
             self.region=Region::from_rect(ui.max_rect(),ppp);
             if self.active().is_none(){ui.heading("Mosaic Home");ui.label("Open an original workspace to run the private native integration proof.");}
-            else if !self.peers.iter().any(|p|Some(p.w)==self.active()&&p.ready){ui.spinner();ui.label("Starting original editor…");}
+            else if let Some((w,message))=self.faults.iter().find(|(w,_)|Some(*w)==self.active()){
+                ui.heading("Workspace unavailable");ui.label(message);
+                let r=ui.button("Retry with fresh fixture");record(&mut layout,"retry",&r,ppp);
+                if r.clicked(){open=Some(*w);}
+            }else if !self.peers.iter().any(|p|Some(p.w)==self.active()&&p.ready){ui.spinner();ui.label("Starting original editor…");}
         });
+        if self.pending.is_none(){
+            // The retry button lives in the content panel rather than the tab strip.
+            if let Some(w)=open{if self.faults.iter().any(|(kind,_)|*kind==w){self.open(w);}}
+        }
         // During acknowledged fixture close, the child may have destroyed its XID.
         // Do not issue any native requests until the close acknowledgement is consumed.
-        if !self.pending.as_ref().is_some_and(|p|p.op=="finish"){self.sync_surfaces();}
+        if !self.pending.as_ref().is_some_and(|p|matches!(p.op.as_str(),"finish"|"crash")){self.sync_surfaces();}
         publish(&self.dir,"layout",&layout);self.write_status();
         self.request(ctx);
         ctx.request_repaint_after(Duration::from_millis(40));

@@ -48,7 +48,10 @@ impl SurfaceRegistry {
         e.last_frame=seq;Ok(())
     }
     /// Call only after acknowledged native session close and teardown.
-    pub fn detach(&mut self,id:SurfaceId)->Result<(),SurfaceError>{
+    pub fn detach(&mut self,id:SurfaceId)->Result<(),SurfaceError>{self.remove(id)}
+    /// Native owner is known to have exited, but no clean document close is implied.
+    pub fn abandon(&mut self,id:SurfaceId)->Result<(),SurfaceError>{self.remove(id)}
+    fn remove(&mut self,id:SurfaceId)->Result<(),SurfaceError>{
         self.entry(id)?;
         self.entries.retain(|e|e.id!=id);
         if self.focused==Some(id){self.focused=None;}Ok(())

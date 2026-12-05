@@ -20,8 +20,9 @@ def main():
     parser.add_argument("--chooser-only",action="store_true")
     parser.add_argument("--menu-preflight",action="store_true")
     parser.add_argument("--restart-only",action="store_true")
+    parser.add_argument("--lifecycle-only",action="store_true")
     args=parser.parse_args()
-    require(sum((args.chooser_only,args.menu_preflight,args.restart_only))<=1,"conflicting test modes")
+    require(sum((args.chooser_only,args.menu_preflight,args.restart_only,args.lifecycle_only))<=1,"conflicting test modes")
     shell,bins,base=(path.resolve(strict=True) for path in (args.shell,args.bins,args.base))
     profile=base/"host-profile";profile.mkdir()
     env=dict(os.environ,MOSAIC_BATCH_DIR=str(base),MOSAIC_PEER_BIN_DIR=str(bins),HOME=str(profile))
@@ -143,7 +144,9 @@ def main():
     def finish(name):
         require(ask("finish")[0]=="saved",name+" fixture save")
         wait(lambda:name not in status()[1],"acknowledged close "+name)
-        require((base/name/"exit").read_text()=="clean\n","missing peer shutdown ack")
+        directory=read("directory-"+name).strip()
+        require(directory==name or (directory.startswith(name+"-") and directory[len(name)+1:].isdigit()),"invalid attempt directory")
+        require((base/directory/"exit").read_text()=="clean\n","missing peer shutdown ack")
         print("MOSAIC_R12_WORKSPACE_PASS",name,flush=True)
     try:
         host=d.create_resource_object("window",int(wait(lambda:read("root"),"Rust root handle")))
@@ -164,6 +167,46 @@ def main():
             require(ask("quit",allow_exit=True)==["quit"],"host quit ack")
             require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","clean root exit")
             print("MOSAIC_R12_NATIVE_CHOOSER_PREFLIGHT_PASS",flush=True)
+            return
+        if args.lifecycle_only:
+            open_editor("photocraft")
+            require(ask("edit")[-2:]==["1","1"],"dirty Photo fixture")
+            open_editor("vectorcraft")
+            finish("vectorcraft")
+            wait(lambda:status()[0]=="photocraft","return to Photo")
+            open_editor("vectorcraft")
+            require(read("directory-vectorcraft")=="vectorcraft-2","new attempt directory")
+            require(ask("crash")==["lost"],"missing explicit loss acknowledgment")
+            wait(lambda:layout_position("retry") is not None,"failed workspace retry")
+            require("vectorcraft" not in status()[1],"lost process still registered")
+            require(not (base/"vectorcraft-2"/"exit").exists(),"crash falsely acknowledged as clean")
+            select("photocraft")
+            require(ask("state")[-2:]==["1","1"],"surviving Photo lost native state")
+            click("tab_vectorcraft")
+            wait(lambda:layout_position("retry") is not None,"explicit retry control")
+            click("retry")
+            wait(lambda:status()[1].get("vectorcraft",(0,0,0))[2]==1,"retry vector",seconds=110)
+            time.sleep(.3);topology("vectorcraft")
+            require(read("directory-vectorcraft")=="vectorcraft-3","retry attempt directory")
+            finish("vectorcraft")
+            wait(lambda:status()[0]=="photocraft","return to Photo")
+            print("MOSAIC_R13_REOPEN_AND_LOSS_PASS",flush=True)
+            # Open all seven original peers simultaneously. No synthetic substitutes.
+            for name in ("vectorcraft","filmcraft","effectcraft","lightcraft","designcraft","pdfcraft"):
+                open_editor(name)
+                if name=="filmcraft":require(ask("edit")[-2:]==["1","1"],"dirty Film fixture")
+            expected={"photocraft","vectorcraft","filmcraft","effectcraft","lightcraft","designcraft","pdfcraft"}
+            for name in sorted(expected):
+                select(name)
+                require(set(topology(name))==expected,"not all seven workspaces remain live")
+                if name in ("photocraft","filmcraft"):require(ask("state")[-2:]==["1","1"],name+" state lost")
+            print("MOSAIC_R13_SEVEN_CONCURRENT_PASS",flush=True)
+            for name in ("pdfcraft","designcraft","lightcraft","effectcraft","vectorcraft","filmcraft","photocraft"):
+                select(name);finish(name)
+            wait(lambda:status()==("home",{}),"all seven closed")
+            require(ask("quit",allow_exit=True)==["quit"],"lifecycle host quit")
+            require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","lifecycle host clean exit")
+            print("MOSAIC_R13_LIFECYCLE_PASS",flush=True)
             return
         if args.restart_only:
             wait(lambda: status()==("home",{}),"empty fresh host")
