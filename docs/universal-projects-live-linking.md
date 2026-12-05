@@ -1,0 +1,25 @@
+# Universal Projects + Live Linking — Phase 3/4 foundation
+
+Baseline: af2dd7001c827ddd32f77ad6a0e3768eabdfec59. PR #27 merged after the saved-document, automatic-restoration and seven-concurrent gates passed. This batch adds the first portable, dependency-free product feature core. It is not a claim of production cross-engine editing.
+
+## Product contract
+
+A Mosaic project has one persistent project identity, a registry of original native documents from all seven workspaces and shared assets, with project-scoped, monotonically allocated node and link IDs. The original native files remain authoritative. A project manifest contains only metadata, relative package paths, current committed revisions, graph edges, acknowledged source revisions and selected document. Renaming or relocating metadata retains identities. Search covers document/asset names and package paths. No accounts, telemetry, external services or original editor changes.
+
+Portable v1 manifest: UTF-8 bounded text, explicit schema, stable workspace names, deterministic records. Decode refuses unknown schema, missing endpoints, duplicate IDs/paths, path collisions, invalid revision values, cycles, malformed or oversized records. Paths are intentionally conservative ASCII portable names (titles support Unicode). Paths are not grants or symlink-safe file access. Immutable checkpoint publication uses a same-directory temporary file, sync and hard link without overwriting; unsupported filesystems fail closed. There is no mutable journal, backup scanner, multi-writer coordination or package copying yet. Caller must generate a unique project ID and admit actual files. Existing session_manifest is a different fixture-only restart snapshot; do not conflate transient runtime tokens with durable node IDs.
+
+## Live Linking contract
+
+A typed directional edge connects a source document/asset to a destination document. Live edges start pending. Snapshot edges are explicitly recorded only after the host has imported and retained the pinned source revision; their bytes are not stored by this module. No source updates propagate across a snapshot edge. Both edge types are cycle-checked conservatively. Multiple representations are typed metadata; actual native export/import compatibility must be negotiated by adapters, not inferred from the enum.
+
+Record a committed source revision with its expected previous revision. The graph computes stale destinations including transitive dependents. Ready updates are a deterministic frontier: a target waits for all upstream live sources to become current. One plan includes all stale incoming links for that destination; a plan is bound to project, graph epoch, target revision and exact source revisions. Revalidate before native mutation, and acknowledge only after the authoritative target has committed the entire input batch. Acknowledgment advances the destination revision so downstream updates become eligible. Replayed/out-of-date plans are rejected. A graph edit, even unrelated selection, conservatively invalidates prior plans. The core does not reserve a native transaction; the future coordinator must serialize admission/native mutation/ack and handle failure or source changes without silently replacing user edits. Export readiness means graph metadata current only, not native renderer/file readiness.
+
+## Tests and scope
+
+Root Rust 1.88 and 1.100 locked CI runs project integration tests: seven-workspace persistence, shared assets/search, stable identities on relocation and deletion, fan-in, transitive invalidation, snapshot semantics, cycle and duplicate rejection, stale plan handling, invalid metadata, immutable checkpoints. No synthetic test is represented as a native editor import. No new third-party dependencies or lock changes; no expensive native rebuild triggered merely by adding core metadata. Existing native composition acceptance is preserved unchanged.
+
+## Next product slice (not a new research series)
+
+1. Wire project create/open/save, asset registry and native session identity into the actual Mosaic host with user-authorized package paths, file admission and checkpoint recovery. Make project relocation and package copy safe; validate real filesystem aliases, grants and native companion assets. UI remains original for each editor.
+2. Photo → Film live link: export actual original Photo revision to a versioned, validated PNG artifact; original Film session imports/updates its linked media binding without discarding edits or using a second editor session. Verify actual changed timeline/render content, source save notifications, target rejection/rollback, reopen and automatic update after restart. Retain snapshot artifacts explicitly.
+3. Extend adapter capabilities to Vector, Effects, Light, Design and PDF based on actual native import/export support; do not claim universal arbitrary-format links. Verify dependency export order, broken links/relinking, user confirmation on destructive operations, and production file/GPU/clipboard/platform gates. No release until licensing/branding review.
