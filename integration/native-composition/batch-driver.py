@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the real Rust Mosaic shell on an isolated Xvfb display."""
-import argparse,os,pathlib,subprocess,time
+import argparse,os,pathlib,signal,subprocess,time
+from menu_locator import snapshot_words
 from Xlib import X,XK,display
 from Xlib.ext import xtest
 
@@ -17,7 +18,9 @@ def main():
     parser.add_argument("bins",type=pathlib.Path)
     parser.add_argument("base",type=pathlib.Path)
     parser.add_argument("--chooser-only",action="store_true")
+    parser.add_argument("--menu-preflight",action="store_true")
     args=parser.parse_args()
+    require(not (args.chooser_only and args.menu_preflight),"conflicting test modes")
     shell,bins,base=(path.resolve(strict=True) for path in (args.shell,args.bins,args.base))
     profile=base/"host-profile";profile.mkdir()
     env=dict(os.environ,MOSAIC_BATCH_DIR=str(base),MOSAIC_PEER_BIN_DIR=str(bins),HOME=str(profile))
@@ -25,7 +28,7 @@ def main():
     for key,name in (("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_CACHE_HOME","cache"),("XDG_STATE_HOME","state"),("TMPDIR","tmp")):
         path=profile/name;path.mkdir();env[key]=str(path)
     log=(base/"host.log").open("w")
-    proc=subprocess.Popen([str(shell),"--private-native-composition"],env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT)
+    proc=subprocess.Popen([str(shell),"--private-native-composition"],env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
     d=display.Display();root=d.screen().root;seq=0
     def wait(fn,label,seconds=30,allow_exit=False):
         deadline=time.monotonic()+seconds
@@ -101,6 +104,41 @@ def main():
         for k in keys:xtest.fake_input(d,X.KeyPress,k)
         for k in reversed(keys):xtest.fake_input(d,X.KeyRelease,k)
         d.sync()
+    def pointer_click(x,y):
+        xtest.fake_input(d,X.MotionNotify,x=x,y=y)
+        xtest.fake_input(d,X.ButtonPress,1)
+        xtest.fake_input(d,X.ButtonRelease,1)
+        d.sync()
+    def menu_click(editor,command):
+        xid=topology(editor)[editor][0]
+        child=d.create_resource_object("window",xid)
+        rect=child.get_geometry()
+        pos=root.translate_coords(child,0,0)
+        x,y=pos.x,pos.y
+        require(x>=0 and y>=0 and x+rect.width<=d.screen().width_in_pixels
+                and y+rect.height<=d.screen().height_in_pixels,
+                f"{editor} native child lies outside the test display")
+        def edit_title():
+            # The original Edit menu follows File; a Film mode tab also says Edit.
+            words=snapshot_words(x,y,min(650,rect.width),min(110,rect.height),11)
+            points={(ex,ey) for label,ex,ey in words if label=="edit" and
+                    any(f=="file" and 12<=ex-fx<=64 and abs(fy-ey)<=5 for f,fx,fy in words)}
+            return next(iter(points)) if len(points)==1 else None
+        ex,ey=wait(edit_title,f"{editor} rendered File/Edit menu titles",seconds=75)
+        def popup_row():
+            left=max(x,ex-40)
+            top=ey+8
+            words=snapshot_words(left,top,min(360,x+rect.width-left),min(250,y+rect.height-top),11)
+            points={(wx,wy) for label,wx,wy in words if label==command and abs(wx-ex)<=130}
+            return next(iter(points)) if len(points)==1 else None
+        require(not popup_row(),f"{editor} {command} was already visible before opening Edit")
+        pointer_click(ex,ey)
+        mx,my=wait(popup_row,f"{editor} visible Edit > {command}",seconds=75)
+        pointer_click(mx,my)
+        wait(lambda:ask("probe")[0]==command,f"{editor} pointer {command} changed content",seconds=20)
+        wait(lambda:not popup_row(),f"{editor} Edit menu closed after {command}",seconds=75)
+        topology(editor)
+        print(f"MOSAIC_R12_ORIGINAL_MENU_CLICK_PASS {editor} {command} title={ex},{ey} row={mx},{my}",flush=True)
     def finish(name):
         require(ask("finish")[0]=="saved",name+" fixture save")
         wait(lambda:name not in status()[1],"acknowledged close "+name)
@@ -132,7 +170,8 @@ def main():
         chord("Control_L","Shift_L","z")
         wait(lambda:ask("probe")[0]=="redo","original Photo redo pixels",seconds=20)
         print("MOSAIC_R12_PHOTO_NATIVE_UNDO_REDO_PASS",flush=True)
-        for name in ("filmcraft","vectorcraft","effectcraft","lightcraft","designcraft","pdfcraft"):
+        remaining=("filmcraft",) if args.menu_preflight else ("filmcraft","vectorcraft","effectcraft","lightcraft","designcraft","pdfcraft")
+        for name in remaining:
             open_editor(name);pointer_and_keys(name)
             if name=="filmcraft":
                 require(ask("edit")[-2:]==["1","1"],"Film dirty fixture")
@@ -164,15 +203,26 @@ def main():
                         require(ask("state")[-2:]==["1","1"],f"{editor} original content restored")
                         topology(editor)
                 print("MOSAIC_R12_PHOTO_FILM_SWITCH_COMMANDS_PASS",flush=True)
+                for turn in range(3):
+                    for editor in ("photocraft","filmcraft"):
+                        select(editor)
+                        require(ask("probe")[0]=="redo",f"{editor} pre-click state in cycle {turn+1}")
+                        menu_click(editor,"undo")
+                        menu_click(editor,"redo")
+                        require(ask("state")[-2:]==["1","1"],f"{editor} pointer cycle preserved dirty state")
+                print("MOSAIC_R12_PHOTO_FILM_POINTER_MENUS_PASS",flush=True)
             finish(name)
             wait(lambda:status()[0]=="photocraft","return to Photo")
             time.sleep(.2);topology("photocraft")
-        require(ask("state")[-2:]==["1","1"],"Photo state across six other editors")
+        require(ask("state")[-2:]==["1","1"],"Photo state across selected editors")
         finish("photocraft")
         wait(lambda:status()[0]=="home" and not status()[1],"all native peers closed")
         require(ask("quit",allow_exit=True)==["quit"],"host quit ack")
         require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","clean root exit")
-        print("MOSAIC_R12_SEVEN_IN_ONE_RUST_SHELL_PASS",flush=True)
+        if args.menu_preflight:
+            print("MOSAIC_MENU_PREFLIGHT_PASS",flush=True)
+        else:
+            print("MOSAIC_R12_SEVEN_IN_ONE_RUST_SHELL_PASS",flush=True)
     except Exception:
         # Collect bounded evidence before termination destroys the X11 window.
         print(f"--- layout ---\n{read('layout')[-4096:]}--- status ---\n{read('status')[-4096:]}",flush=True)
@@ -187,10 +237,20 @@ def main():
             print(f"X11 snapshot unavailable: {diagnostic_error}",flush=True)
         raise
     finally:
+        # The private fixture host and descendants share a process group.
+        # On a failed test, signal the group before tearing down its X11 display.
+        # Normal acknowledged shutdown is still required for every passing run.
         if proc.poll() is None:
-            proc.terminate()
+            try:os.killpg(proc.pid,signal.SIGTERM)
+            except ProcessLookupError:pass
             try:proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:os.killpg(proc.pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+                proc.wait(timeout=5)
+        # Even if the host has already failed, descendants must not survive cleanup.
+        try:os.killpg(proc.pid,signal.SIGKILL)
+        except ProcessLookupError:pass
         log.close()
         for path in sorted(base.glob("*/peer.log"))+[base/"host.log"]:
             print(f"--- {path.name} ({path.parent.name}) ---",flush=True)
