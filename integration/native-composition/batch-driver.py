@@ -188,17 +188,31 @@ def main():
                         for y in range(8,56) for x in range(8,56) for c in range(3)]
                 require(sum(errors)/len(errors)<=8 and max(errors)<=20,"Film render does not match Photo artwork")
                 return target
-            open_editor("filmcraft");require(ask("edit")[-2:]==["1","1"],"Film marker")
+            def clipboard_to(editor):
+                # Private Xvfb selection owner; no real user clipboard access.
+                owner=subprocess.Popen(["xclip","-selection","clipboard","-in","-quiet"],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                try:
+                    owner.stdin.write(b"Mosaic clipboard fixture");owner.stdin.close()
+                    time.sleep(.15);chord("Control_L","v")
+                    wait(lambda:(base/editor/"clipboard-fixture").is_file(),"OS clipboard delivered to "+editor,seconds=20)
+                    topology(editor)
+                finally:
+                    if owner.poll() is None:owner.terminate()
+                    owner.wait(timeout=5)
+            open_editor("filmcraft");clipboard_to("filmcraft")
+            require(ask("edit")[-2:]==["1","1"],"Film marker")
             require(ask("save_live")[0]=="live_saved","initial native Film save")
-            open_editor("photocraft");require(ask("edit")[-2:]==["1","1"],"Photo artwork")
-            require(ask("link_publish_1")[0]=="link_published","first committed Photo revision")
-            require(read("link-state")=="pending 1\n","link must await target activation")
+            open_editor("photocraft");clipboard_to("photocraft")
+            print("MOSAIC_NATIVE_CLIPBOARD_DELIVERY_PASS",flush=True)
+            require(ask("edit")[-2:]==["1","1"],"Photo artwork")
+            click("publish_artwork")
+            wait(lambda:read("link-state")=="pending 1\n","first native chrome publish",seconds=90)
             select("filmcraft");wait(lambda:read("link-state")=="current 1\n","automatic initial Film import",seconds=90)
             first=compare_revision(1)
             require(ask("state")[-2:]==["0","1"],"clean native Film after initial import")
             select("photocraft");require(ask("link_edit")[0]=="link_edited","second original Photo edit")
-            require(ask("link_publish_2")[0]=="link_published","second committed Photo revision")
-            require(read("link-state")=="pending 2\n","stale Film must wait for native refresh")
+            click("publish_artwork")
+            wait(lambda:read("link-state")=="pending 2\n","second native chrome publish",seconds=90)
             select("filmcraft");wait(lambda:read("link-state")=="current 2\n","automatic native Film relink",seconds=90)
             second=compare_revision(2)
             require(sum(abs(a-b) for a,b in zip(first,second))/len(first)>20,"linked rendered artwork did not change")

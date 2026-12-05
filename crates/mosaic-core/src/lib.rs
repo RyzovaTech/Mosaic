@@ -12,6 +12,8 @@ pub mod lifecycle;
 pub mod session_manifest;
 pub mod document_service;
 pub mod universal_project;
+pub mod file_admission;
+pub mod native_interaction;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocumentId(u64);

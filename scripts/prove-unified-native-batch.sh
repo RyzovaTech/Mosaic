@@ -92,6 +92,7 @@ timeout 480s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/pyth
 grep -Fx "MOSAIC_NATIVE_LINK_REVISION_PASS 1" "$scratch/native-link.log"
 grep -Fx "MOSAIC_NATIVE_LINK_REVISION_PASS 2" "$scratch/native-link.log"
 grep -Fx MOSAIC_PHOTO_FILM_NATIVE_LIVE_LINK_PASS "$scratch/native-link.log"
+grep -Fx MOSAIC_NATIVE_CLIPBOARD_DELIVERY_PASS "$scratch/native-link.log"
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/native-link.log"
 git diff --exit-code -- apps/photocraft apps/filmcraft apps/vectorcraft apps/effectcraft apps/lightcraft apps/designcraft apps/pdfcraft Cargo.lock
 if [[ "$mode" == --link-only ]]; then

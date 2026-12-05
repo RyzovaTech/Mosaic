@@ -95,6 +95,13 @@ impl App for Peer{
     fn raw_input_hook(&mut self,ctx:&Context,raw:&mut RawInput){
         self.pointer+=raw.events.iter().filter(|event|matches!(event,egui::Event::PointerMoved(_)|egui::Event::PointerButton{..})).count() as u64;
         self.keys+=raw.events.iter().filter(|event|matches!(event,egui::Event::Key{..})).count() as u64;
+        // Verify a real OS clipboard text paste reached the original focused
+        // peer. Only the exact synthetic fixture marker is acknowledged; no
+        // arbitrary user clipboard contents are collected or written.
+        if self.dir.parent().unwrap().join("link-fixture").is_file()&&
+            raw.events.iter().any(|event|matches!(event,egui::Event::Paste(text) if text=="Mosaic clipboard fixture")){
+            publish(&self.dir,"clipboard-fixture","received\n");
+        }
         self.editor.raw(ctx,raw);
     }
     fn logic(&mut self,ctx:&Context,frame:&mut Frame){
