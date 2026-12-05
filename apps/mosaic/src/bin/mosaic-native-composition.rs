@@ -74,6 +74,17 @@ impl Host{
         if self.peers.iter().any(|p|p.w==w){self.chrome.open(w).unwrap();self.focus_needed=true;return;}
         assert!(self.peers.len()<2,"private experiment admits at most two live peers");
         let dir=self.dir.join(slug(w));fs::create_dir(&dir).expect("fresh peer directory");
+        // Only these fixed synthetic inputs cross into the second process.
+        let restart=self.dir.join("restart-fixtures");
+        if restart.is_dir(){
+            let names:&[&str]=match w{
+                Workspace::Photo=>&["composition.pcraft","photo-pixels.bin"],
+                Workspace::Film=>&["composition.fcproj"],
+                _=>panic!("unsupported restart fixture"),
+            };
+            let inputs=dir.join("restored-input");fs::create_dir(&inputs).unwrap();
+            for name in names{fs::copy(restart.join(name),inputs.join(name)).unwrap();}
+        }
         let profile=dir.join("profile");fs::create_dir(&profile).unwrap();
         let slot=self.conn.generate_id().unwrap();
         self.conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT,slot,self.window,self.region.x,self.region.y,self.region.w,self.region.h,0,
@@ -163,7 +174,10 @@ impl Host{
         let w=self.active().expect("active editor");
         let p=self.peers.iter_mut().find(|p|p.w==w&&p.ready).expect("ready native editor");
         self.surfaces.accepts_input(p.id.unwrap()).expect("active surface");
-        let peer_op=if op=="finish"{if matches!(w,Workspace::Photo|Workspace::Film){"save_close"}else{"verify_close"}}else{op};
+        let peer_op=if op=="finish"{
+            if p.dir.join("restored-input").is_dir(){"restored_close"}
+            else if matches!(w,Workspace::Photo|Workspace::Film){"save_close"}else{"verify_close"}
+        }else{op};
         p.seq+=1;publish(&p.dir,"request",&format!("{} {peer_op}\n",p.seq));
         self.pending=Some(Pending{host_seq:seq,peer_seq:p.seq,w,op:op.into(),deadline:Instant::now()+Duration::from_secs(75),reply:None});
     }

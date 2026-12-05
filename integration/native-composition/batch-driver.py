@@ -19,8 +19,9 @@ def main():
     parser.add_argument("base",type=pathlib.Path)
     parser.add_argument("--chooser-only",action="store_true")
     parser.add_argument("--menu-preflight",action="store_true")
+    parser.add_argument("--restart-only",action="store_true")
     args=parser.parse_args()
-    require(not (args.chooser_only and args.menu_preflight),"conflicting test modes")
+    require(sum((args.chooser_only,args.menu_preflight,args.restart_only))<=1,"conflicting test modes")
     shell,bins,base=(path.resolve(strict=True) for path in (args.shell,args.bins,args.base))
     profile=base/"host-profile";profile.mkdir()
     env=dict(os.environ,MOSAIC_BATCH_DIR=str(base),MOSAIC_PEER_BIN_DIR=str(bins),HOME=str(profile))
@@ -147,6 +148,9 @@ def main():
     try:
         host=d.create_resource_object("window",int(wait(lambda:read("root"),"Rust root handle")))
         wait(lambda:bool(read("layout")),"Rust host layout")
+        # The host publishes layout during its first frame, before the X11 window is mapped.
+        # Wait for the real mapping acknowledgment, not merely a metadata record.
+        wait(lambda:host.get_attributes().map_state==X.IsViewable,"viewable Rust host before any topology assertion")
         if args.chooser_only:
             wait(lambda:host.get_attributes().map_state==X.IsViewable,"viewable Rust host")
             topology("home")
@@ -160,6 +164,26 @@ def main():
             require(ask("quit",allow_exit=True)==["quit"],"host quit ack")
             require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","clean root exit")
             print("MOSAIC_R12_NATIVE_CHOOSER_PREFLIGHT_PASS",flush=True)
+            return
+        if args.restart_only:
+            wait(lambda: status()==("home",{}),"empty fresh host")
+            topology("home")
+            for editor in ("photocraft","filmcraft"):
+                open_editor(editor)
+            for turn in range(3):
+                for editor in ("photocraft","filmcraft"):
+                    select(editor)
+                    require(set(topology(editor))=={"photocraft","filmcraft"},"missing reopened workspace")
+                    require(ask("state")[-2:]==["0","0"],f"{editor} unexpectedly dirty after restart")
+                    require(ask("probe")[0]=="redo",f"{editor} saved content after switch {turn+1}")
+            finish("filmcraft")
+            wait(lambda:status()[0]=="photocraft","return to restored Photo")
+            time.sleep(.2);topology("photocraft")
+            finish("photocraft")
+            wait(lambda:status()==("home",{}),"restored workspaces closed")
+            require(ask("quit",allow_exit=True)==["quit"],"restart host quit acknowledgment")
+            require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","restart host clean exit")
+            print("MOSAIC_R12_FRESH_PROCESS_DOCUMENT_REOPEN_PASS",flush=True)
             return
         open_editor("photocraft");pointer_and_keys("photocraft")
         require(ask("edit")[-2:]==["1","1"],"Photo dirty fixture")

@@ -5,13 +5,20 @@ pub struct Editor(FilmcraftApp);
 impl NativeEditor for Editor{
     const WORKSPACE:Workspace=Workspace::Film;
     const NAME:&'static str="filmcraft";
-    fn new(c:&Context,_:&Path)->Self{
+    fn new(c:&Context,dir:&Path)->Self{
         filmcraft_ui_egui::framework::install(c,"mosaic-composition-film").expect("original Film runtime");
         filmcraft_ui_egui::install_ime_reset_callbacks(c);
         let mut s=filmcraft_engine::Session::default();
-        s.execute("file.newProject",json!({"name":"Mosaic composition Film"})).unwrap();
-        s.execute("file.newSequence",json!({"name":"Native sequence"})).unwrap();
-        Self(FilmcraftApp::new(s))
+        let inputs=dir.join("restored-input");
+        if inputs.is_dir(){
+            s.execute("file.open",json!({"path":inputs.join("composition.fcproj")})).unwrap();
+            let mut editor=Self(FilmcraftApp::new(s));editor.assert_edited();assert!(!editor.dirty());
+            editor
+        }else{
+            s.execute("file.newProject",json!({"name":"Mosaic composition Film"})).unwrap();
+            s.execute("file.newSequence",json!({"name":"Native sequence"})).unwrap();
+            Self(FilmcraftApp::new(s))
+        }
     }
     fn raw(&mut self,c:&Context,r:&mut RawInput){self.0.raw_input_hook(c,r);}
     fn logic(&mut self,c:&Context,f:&mut Frame){self.0.logic(c,f);}
@@ -35,6 +42,10 @@ impl NativeEditor for Editor{
         s.execute("file.open",json!({"path":path})).unwrap();
         let info=s.execute("sequence.inspect",json!({})).unwrap();assert!(info.to_string().contains("Mosaic composition marker"));assert!(!s.is_dirty());
         s.execute("file.closeProject",json!({"force":false})).unwrap();
+    }
+    fn close_restored(&mut self){
+        self.assert_edited();assert!(!self.dirty());
+        self.0.session.execute("file.closeProject",json!({"force":false})).unwrap();
     }
     fn shutdown(&mut self){self.0.on_exit();}
 }

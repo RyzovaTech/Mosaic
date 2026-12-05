@@ -22,6 +22,7 @@ trait NativeEditor: Sized {
     fn assert_edited(&mut self){panic!("not a staged edit fixture");}
     fn gesture(&mut self)->&'static str{"unsupported"}
     fn verify_fixture(&mut self,ctx:&Context,dir:&Path);
+    fn close_restored(&mut self){panic!("not a restart fixture");}
     fn shutdown(&mut self);
 }
 fn publish(dir:&Path,name:&str,value:&str){
@@ -56,6 +57,7 @@ impl Peer {
             "close"=>{assert!(self.editor.dirty(),"test must exercise dirty refusal");"refused"},
             "probe"=>self.editor.gesture(),
             "save_close"=>{assert!(self.edited);self.editor.assert_edited();self.editor.verify_fixture(ctx,&self.dir);assert!(!self.editor.dirty());self.finished=true;"saved"},
+            "restored_close"=>{assert!(self.dir.join("restored-input").is_dir());assert!(!self.edited);self.editor.close_restored();assert!(!self.editor.dirty());self.finished=true;"saved"},
             "verify_close"=>{assert!(!self.edited);self.editor.verify_fixture(ctx,&self.dir);assert!(!self.editor.dirty());self.finished=true;"saved"},
             _=>panic!("unsupported proof operation"),
         };
