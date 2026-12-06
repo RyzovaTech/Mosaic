@@ -39,7 +39,12 @@ pub fn publish_new(workspace:Workspace,selection:SelectedFile,source:&Path,max_b
         let path=parent.join(format!(".mosaic-save-{}-{}.tmp",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));
         // Never create a temporary file at the requested final path.
         if path==dest{continue;}
-        match OpenOptions::new().write(true).create_new(true).open(&path){
+        let mut options=OpenOptions::new();options.write(true).create_new(true);
+        #[cfg(unix)]{
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&path){
             Ok(file)=>{temp=Some((Scratch(path),file));break;}
             Err(e) if e.kind()==io::ErrorKind::AlreadyExists=>continue,
             Err(e)=>return Err(e.into()),
@@ -75,6 +80,10 @@ mod tests{
         let saved=publish_new(Workspace::Photo,pick(Workspace::Photo,PickPurpose::SaveNew,&dest),&source,100).unwrap();
         assert!(matches!(saved,Publication::Published(_)|Publication::PublishedDurabilityUnknown(_)));
         assert_eq!(fs::read(&dest).unwrap(),fs::read(&source).unwrap());
+        #[cfg(unix)]{
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&dest).unwrap().permissions().mode() & 0o077,0);
+        }
         fs::write(&dest,b"user edited").unwrap();
         assert!(publish_new(Workspace::Photo,pick(Workspace::Photo,PickPurpose::SaveNew,&dest),&source,100).is_err());
         assert_eq!(fs::read(&dest).unwrap(),b"user edited");

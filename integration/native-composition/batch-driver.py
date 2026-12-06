@@ -192,6 +192,10 @@ def main():
                 require(ask("m1_finish")[0]=="m1_closed","acknowledged native close "+engine)
                 wait(lambda:status()==("home",{}),"closed native editor "+engine)
                 require((base/engine/"exit").read_text()=="clean\n","native clean shutdown")
+                if engine!="lightcraft":
+                    marker="MOSAIC_M2_NATIVE_PUBLICATION_PASS "+engine
+                    require(marker in (base/engine/"peer.log").read_text().splitlines(),"actual native publication proof "+engine)
+                    print(marker,flush=True)
                 print("MOSAIC_M1_NATIVE_DOCUMENT_PASS",engine,flush=True)
             require(ask("quit",allow_exit=True)==["quit"],"M1 host quit")
             require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","M1 clean host")
