@@ -67,8 +67,63 @@ impl NativeEditor for Editor{
         assert!(self.app.session.documents().is_empty());
     }
     fn m1_edit(&mut self){self.edit();self.assert_edited();}
-    fn m1_save(&mut self,_:&Context,path:&Path){self.live_file(FileOperation::SaveNew,path).unwrap();self.assert_edited();}
-    fn m1_open(&mut self,_:&Context,path:&Path){self.live_file(FileOperation::ReopenSaved,path).unwrap();self.assert_edited();}
+    fn m1_save(&mut self,_:&Context,path:&Path){
+        let collision=path.with_file_name("occupied.pcraft");
+        std::fs::write(&collision,b"existing user bytes").unwrap();
+        let id=self.app.session.active().unwrap().doc.id;
+        let previous=self.app.session.active().unwrap().path.clone();
+        // Exercise the actual adapter (not only the service's precheck).
+        assert_eq!(LiveNativeDocument::save_new(self,&collision),Err(FileFault::AlreadyExists));
+        assert_eq!(std::fs::read(&collision).unwrap(),b"existing user bytes");
+        assert!(NativeEditor::dirty(self));
+        assert_eq!(self.app.session.active().unwrap().doc.id,id);
+        assert_eq!(self.app.session.active().unwrap().path,previous);
+        self.assert_edited();
+        self.live_file(FileOperation::SaveNew,path).unwrap();
+        assert_eq!(self.app.session.active().unwrap().doc.id,id);
+        assert_eq!(self.app.session.active().unwrap().path.as_deref(),path.to_str());
+        assert!(!NativeEditor::dirty(self));self.assert_edited();
+        println!("MOSAIC_M2_PHOTO_SAVE_ACK_PASS");
+    }
+    fn m1_open(&mut self,_:&Context,path:&Path){
+        let invalid=path.with_file_name("invalid.pcraft");
+        std::fs::write(&invalid,b"not a native PhotoCraft document").unwrap();
+        let id=self.app.session.active().unwrap().doc.id;
+        let previous=self.app.session.active().unwrap().path.clone();
+        assert_eq!(self.live_file(FileOperation::ReopenSaved,&invalid),Err(FileFault::Native));
+        assert_eq!(self.app.session.active().unwrap().doc.id,id);
+        assert_eq!(self.app.session.active().unwrap().path,previous);
+        assert!(!NativeEditor::dirty(self));self.assert_edited();
+        println!("MOSAIC_M2_PHOTO_FAILED_OPEN_PRESERVED_PASS");
+        // Open a second real native tab in the original UI-owned session, then
+        // select each by native identity and prove independent edits.
+        let name=path.to_str().unwrap().to_owned();
+        let bytes=std::fs::read(path).unwrap();
+        photocraft_engine::file_cmds::open_bytes_as(&mut self.app.session,&name,&bytes,Some("pcraft"),Some(name.clone())).unwrap();
+        assert_eq!(self.app.session.documents().len(),2);
+        let second=self.app.session.active().unwrap().doc.id;
+        assert_ne!(id,second);
+        assert_eq!(&self.pixels(),self.expected.as_ref().unwrap());
+        self.app.run("layer.new.layer",json!({"name":"Independent second document"})).unwrap();
+        self.app.run("edit.fill",json!({"color":"#EE3322"})).unwrap();
+        let second_pixels=self.pixels();assert_ne!(&second_pixels,self.expected.as_ref().unwrap());
+        let first_index=self.app.session.documents().iter().position(|d|d.doc.id==id).unwrap();
+        assert!(self.app.session.set_active(first_index));
+        assert_eq!(&self.pixels(),self.expected.as_ref().unwrap());
+        assert!(!self.app.session.active().unwrap().is_dirty());
+        let second_index=self.app.session.documents().iter().position(|d|d.doc.id==second).unwrap();
+        assert!(self.app.session.set_active(second_index));
+        assert_eq!(self.pixels(),second_pixels);
+        assert!(self.app.session.active().unwrap().is_dirty());
+        // Save the second tab before closing it; never implicitly discard edits.
+        let copy=path.with_file_name("second.pcraft");
+        LiveNativeDocument::save_new(self,&copy).unwrap();
+        assert!(!self.app.session.active().unwrap().is_dirty());
+        self.app.session.close(second_index).unwrap();
+        assert!(self.app.session.set_active(0));self.assert_edited();
+        println!("MOSAIC_M2_PHOTO_TWO_NATIVE_DOCUMENTS_PASS");
+        self.live_file(FileOperation::ReopenSaved,path).unwrap();self.assert_edited();
+    }
     fn m1_close(&mut self){self.close_restored();}
     fn shutdown(&mut self){self.app.on_exit();}
 }
@@ -77,15 +132,47 @@ impl LiveNativeDocument for Editor{
     fn dirty(&self)->bool{NativeEditor::dirty(self)}
     fn save_new(&mut self,path:&Path)->Result<(),FileFault>{
         let name=path.to_str().ok_or(FileFault::InvalidPath)?.to_owned();
-        self.app.session.execute("file.saveACopy",json!({"path":name})).map_err(|_|FileFault::Native)?;
-        if !path.is_file(){return Err(FileFault::MissingFile);}
-        self.app.session.saved_to(name);Ok(())
+        // The original session serializes a copy without acknowledging a save.
+        // The staging directory is exclusively owned by this private fixture.
+        let stage=path.with_extension("mosaic-stage");
+        std::fs::create_dir(&stage).map_err(|_|FileFault::Native)?;
+        let result=(||{
+            let source=stage.join("native.pcraft");
+            let source_name=source.to_str().ok_or(FileFault::InvalidPath)?;
+            self.app.session.execute("file.saveACopy",json!({"path":source_name})).map_err(|_|FileFault::Native)?;
+            let selected=file_admission::SelectedFile::from_picker(Workspace::Photo,file_admission::PickPurpose::SaveNew,path.into()).map_err(|_|FileFault::InvalidPath)?;
+            match save_publication::publish_new(Workspace::Photo,selected,&source,128*1024*1024){
+                Ok(save_publication::Publication::Published(_))=>{
+                    // Only durable publication may mark this authoritative document saved.
+                    self.app.session.saved_to(name);Ok(())
+                }
+                Ok(save_publication::Publication::PublishedDurabilityUnknown(_))=>Err(FileFault::NotClean),
+                Err(save_publication::SaveError::Io(e)) if e.kind()==std::io::ErrorKind::AlreadyExists=>Err(FileFault::AlreadyExists),
+                Err(_)=>Err(FileFault::Native),
+            }
+        })();
+        // A cleanup failure cannot turn a completed publication into an unpublished save.
+        if let Err(e)=std::fs::remove_dir_all(&stage){eprintln!("private Photo staging cleanup: {e}");}
+        result
     }
     fn reopen_saved(&mut self,path:&Path)->Result<(),FileFault>{
         let name=path.to_str().ok_or(FileFault::InvalidPath)?.to_owned();
-        let bytes=std::fs::read(path).map_err(|_|FileFault::Native)?;
-        self.app.session.execute("file.close",json!({})).map_err(|_|FileFault::Native)?;
-        photocraft_engine::file_cmds::open_bytes_as(&mut self.app.session,&name,&bytes,None,Some(name.clone())).map_err(|_|FileFault::Native)?;
+        if self.app.session.documents().len()!=1{return Err(FileFault::Unsupported);}
+        let old=self.app.session.active_index().ok_or(FileFault::Native)?;
+        // Open the candidate in the SAME original session before closing anything.
+        // The native .pcraft decoder admits a document only after parsing succeeds.
+        use std::io::Read;
+        let mut bytes=Vec::new();
+        std::fs::File::open(path).map_err(|_|FileFault::Native)?.take(128*1024*1024+1).read_to_end(&mut bytes).map_err(|_|FileFault::Native)?;
+        if bytes.len()>128*1024*1024{return Err(FileFault::Native);}
+        if let Err(_)=photocraft_engine::file_cmds::open_bytes_as(&mut self.app.session,&name,&bytes,Some("pcraft"),Some(name.clone())){
+            // A failed import must leave the original tab intact. No implicit discard.
+            if self.app.session.documents().len()==1{self.app.session.set_active(old);}
+            return Err(FileFault::Native);
+        }
+        if self.app.session.documents().len()!=2||self.app.session.active_index()==Some(old){return Err(FileFault::Native);}
+        if self.app.session.active().is_none_or(|d|d.is_dirty()){return Err(FileFault::NotClean);}
+        self.app.session.close(old).ok_or(FileFault::Native)?;
         Ok(())
     }
 }
