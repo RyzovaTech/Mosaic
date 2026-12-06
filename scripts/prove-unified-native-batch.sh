@@ -30,10 +30,9 @@ build_peer() (
   mkdir "$module"
   cp "$root/crates/mosaic-core/src/workspace.rs" "$module/workspace.rs"
   cp "$root/crates/mosaic-core/src/document_service.rs" "$module/document_service.rs"
-  case "$engine" in
-    photocraft|filmcraft) cp "$root/integration/native-composition/batch-$engine.rs" "$module/editor.rs";;
-    *) cp "$root/integration/original-workspaces/$engine.rs" "$module/editor.rs";;
-  esac
+  cp "$root/crates/mosaic-core/src/file_admission.rs" "$module/file_admission.rs"
+  cp "$root/crates/mosaic-core/src/native_document_flow.rs" "$module/native_document_flow.rs"
+  cp "$root/integration/native-composition/batch-$engine.rs" "$module/editor.rs"
   python3 - "$root/integration/native-composition/batch-peer.rs" "$entry" "$engine" <<'PY'
 import pathlib,sys
 src,out,engine=sys.argv[1:]
@@ -89,6 +88,13 @@ for engine in vectorcraft effectcraft lightcraft designcraft pdfcraft; do
   build_peer "$engine"
   echo "MOSAIC_R12_LOCKED_PEER_BUILD_PASS $engine"
 done
+mkdir "$scratch/m1"
+timeout 600s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/m1" --m1-only 2>&1 | tee "$scratch/m1.log"
+for engine in photocraft filmcraft vectorcraft effectcraft lightcraft designcraft pdfcraft; do
+  grep -Fx "MOSAIC_M1_NATIVE_DOCUMENT_PASS $engine" "$scratch/m1.log"
+done
+grep -Fx MOSAIC_M1_SEVEN_DOCUMENT_GATE_PASS "$scratch/m1.log"
+grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/m1.log"
 git diff --exit-code -- apps/photocraft apps/filmcraft apps/vectorcraft apps/effectcraft apps/lightcraft apps/designcraft apps/pdfcraft Cargo.lock
 timeout 1200s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/runtime" 2>&1 | tee "$scratch/result.log"
 for engine in photocraft filmcraft vectorcraft effectcraft lightcraft designcraft pdfcraft; do

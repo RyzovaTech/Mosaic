@@ -37,7 +37,7 @@ impl Region{
 fn parse_request(s:&str)->(u64,&str){
     let mut fields=s.split_whitespace();let seq=fields.next().expect("sequence").parse().expect("sequence number");
     let op=fields.next().expect("operation");assert!(fields.next().is_none());
-    assert!(matches!(op,"state"|"edit"|"close"|"probe"|"finish"|"quit"|"crash"|"save_live"|"reopen_live"),"unknown fixture operation");
+    assert!(matches!(op,"state"|"edit"|"close"|"probe"|"finish"|"quit"|"crash"|"save_live"|"reopen_live"|"m1_edit"|"m1_save"|"m1_open"|"m1_finish"),"unknown fixture operation");
     (seq,op)
 }
 struct Peer{
@@ -157,7 +157,7 @@ impl Host{
         let mut lost=Vec::new();
         for (i,p) in self.peers.iter_mut().enumerate(){
             // The command handler validates acknowledged exits and handles failed exits.
-            if self.pending.as_ref().is_some_and(|q|q.w==p.w&&q.op=="finish"){continue;}
+            if self.pending.as_ref().is_some_and(|q|q.w==p.w&&matches!(q.op.as_str(),"finish"|"m1_finish")){continue;}
             if let Ok(Some(status))=p.child.try_wait(){lost.push((i,format!("Editor exited ({status}). Unsaved changes may be lost. Retry starts a fresh fixture.")));}
         }
         for (i,message) in lost.into_iter().rev(){self.lose(i,message);}
@@ -244,6 +244,7 @@ impl Host{
             self.quitting=true;publish(&self.dir,"reply",&format!("{seq} quit\n"));ctx.send_viewport_cmd(egui::ViewportCommand::Close);return;
         }
         let w=self.active().expect("active editor");
+        if op.starts_with("m1_"){assert!(self.dir.join("m1-fixture").is_file());}
         let p=self.peers.iter_mut().find(|p|p.w==w&&p.ready).expect("ready native editor");
         self.surfaces.accepts_input(p.id.unwrap()).expect("active surface");
         if op=="crash"{
@@ -269,15 +270,16 @@ impl Host{
                 let fields:Vec<_>=reply.split_whitespace().collect();
                 assert_eq!(fields.len(),7,"native reply shape");
                 if fields[0].parse::<u64>().unwrap()==pending.peer_seq{
-                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","probe"=>fields[1],_=>unreachable!()};
+                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","m1_edit"=>"m1_edited","m1_save"=>"m1_saved","m1_open"|"m1_finish"=>fields[1],"probe"=>fields[1],_=>unreachable!()};
                     assert_eq!(fields[1],expected);
-                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"));
+                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"m1_edited"|"m1_saved"|"m1_opened"|"m1_closed"|"m1_dirty"|"m1_order"));
                     for field in &fields[2..]{let _:u64=field.parse().unwrap();}
                     pending.reply=Some(fields[1..].join(" "));
                 }
             }
         }
-        if pending.op=="finish"{
+        let closing=pending.op=="finish"||(pending.op=="m1_finish"&&pending.reply.as_ref().is_some_and(|s|s.starts_with("m1_closed ")));
+        if closing{
             if let Some(status)=p.child.try_wait().unwrap(){
                 if !status.success()||bounded(&p.dir,"exit",16).as_deref()!=Some("clean\n")||pending.reply.is_none(){
                     self.pending=Some(pending);self.lose(i,format!("Editor exited without clean acknowledgment ({status})."));return;
@@ -286,7 +288,7 @@ impl Host{
                 let reply=pending.reply.as_ref().expect("missing native completion");
                 // Only acknowledged saved fixtures may enter the persisted snapshot.
                 // Restoration of copies never records a false new save.
-                if !p.dir.join("restored-input").is_dir(){
+                if pending.op=="finish"&&!p.dir.join("restored-input").is_dir(){
                     let filename=match p.w{Workspace::Photo=>Some("composition.pcraft"),Workspace::Film=>Some("composition.fcproj"),_=>None};
                     if let Some(name)=filename{
                         assert!(p.dir.join(name).is_file());
@@ -368,7 +370,7 @@ impl eframe::App for Host{
         }
         // During acknowledged fixture close, the child may have destroyed its XID.
         // Do not issue any native requests until the close acknowledgement is consumed.
-        if !self.pending.as_ref().is_some_and(|p|matches!(p.op.as_str(),"finish"|"crash")){self.sync_surfaces();}
+        if !self.pending.as_ref().is_some_and(|p|matches!(p.op.as_str(),"finish"|"crash"|"m1_finish")){self.sync_surfaces();}
         publish(&self.dir,"layout",&layout);self.write_status();
         self.request(ctx);
         ctx.request_repaint_after(Duration::from_millis(40));

@@ -1,0 +1,41 @@
+use super::*;
+use lightcraft_ui_egui::{LightcraftApp,Services};
+pub struct Editor(LightcraftApp,Option<u64>);
+impl NativeEditor for Editor{
+    const WORKSPACE:Workspace=Workspace::Light;
+    const NAME:&'static str="lightcraft";
+    fn new(_: &Context,dir:&Path)->Self{
+        let mut s=lightcraft_engine::Session::new();let path=dir.join("catalog");
+        assert!(!path.exists());s.open_library(&path,true).unwrap();
+        Self(LightcraftApp::new(s,Services::default()),None)
+    }
+    fn raw(&mut self,c:&Context,r:&mut RawInput){self.0.raw_input_hook(c,r);}
+    fn logic(&mut self,c:&Context,_:&mut Frame){self.0.logic(c);}
+    fn draw(&mut self,u:&mut Ui,_:&mut Frame){self.0.ui(u);}
+    fn dirty(&self)->bool{self.0.session.unsaved().is_some()}
+    fn verify_fixture(&mut self,_:&Context,dir:&Path){
+        let s=&mut self.0.session;
+        s.persist().unwrap();s.flush_log().unwrap();assert!(s.unsaved().is_none());
+        s.close_library().unwrap();let path=dir.join("catalog");
+        assert!(lightcraft_engine::library::is_library(&path));
+        s.open_library(&path,false).unwrap();assert!(s.unsaved().is_none());
+        s.close_library().unwrap();
+    }
+    fn m1_edit(&mut self){
+        let s=&mut self.0.session;let id=s.active().expect("nonempty procedural catalog");
+        let mut settings=(*s.develop_of(id).unwrap()).clone();let before=settings.light.exposure;
+        settings.light.exposure=1.25;assert_ne!(before,settings.light.exposure);
+        s.set_develop(id,settings,"Mosaic M1 develop edit").unwrap();self.1=Some(id.0);
+        assert_eq!(s.develop_of(id).unwrap().light.exposure,1.25);
+    }
+    fn m1_save(&mut self,_:&Context,path:&Path){
+        assert!(lightcraft_engine::library::is_library(path));self.0.session.persist().unwrap();self.0.session.flush_log().unwrap();
+    }
+    fn m1_open(&mut self,_:&Context,path:&Path){
+        let s=&mut self.0.session;s.close_library().unwrap();s.open_library(path,false).unwrap();
+        let photo=s.catalog.photos().find(|p|Some(p.id.0)==self.1).expect("persisted edited photo");
+        assert_eq!(photo.develop.light.exposure,1.25);
+    }
+    fn m1_close(&mut self){self.0.session.close_library().unwrap();}
+    fn shutdown(&mut self){assert!(self.0.shutdown(std::time::Duration::from_secs(30)));}
+}
