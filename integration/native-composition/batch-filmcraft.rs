@@ -48,6 +48,10 @@ impl NativeEditor for Editor{
         self.assert_edited();assert!(!NativeEditor::dirty(self));
         self.0.session.execute("file.closeProject",json!({"force":false})).unwrap();
     }
+    fn m1_edit(&mut self){self.edit();self.assert_edited();}
+    fn m1_save(&mut self,_:&Context,path:&Path){self.live_file(FileOperation::SaveNew,path).unwrap();self.assert_edited();}
+    fn m1_open(&mut self,_:&Context,path:&Path){self.live_file(FileOperation::ReopenSaved,path).unwrap();self.assert_edited();}
+    fn m1_close(&mut self){self.close_restored();}
     fn shutdown(&mut self){self.0.on_exit();}
 }
 

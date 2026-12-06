@@ -11,6 +11,9 @@ use editor::Editor;
 use workspace::Workspace;
 #[path="mosaic_composition/document_service.rs"] mod document_service;
 use document_service::{FileOperation,FileFault,LiveNativeDocument};
+#[path="mosaic_composition/file_admission.rs"] mod file_admission;
+#[path="mosaic_composition/native_document_flow.rs"] mod native_document_flow;
+use native_document_flow::{Action,Flow,Fault as FlowFault};
 
 trait NativeEditor: Sized {
     const WORKSPACE:Workspace;
@@ -26,6 +29,10 @@ trait NativeEditor: Sized {
     fn verify_fixture(&mut self,ctx:&Context,dir:&Path);
     fn close_restored(&mut self){panic!("not a restart fixture");}
     fn live_file(&mut self,_:FileOperation,_:&Path)->Result<(),FileFault>{Err(FileFault::Unsupported)}
+    fn m1_edit(&mut self);
+    fn m1_save(&mut self,ctx:&Context,path:&Path);
+    fn m1_open(&mut self,ctx:&Context,path:&Path);
+    fn m1_close(&mut self);
     fn shutdown(&mut self);
 }
 fn publish(dir:&Path,name:&str,value:&str){
@@ -40,10 +47,48 @@ fn wait_attach(dir:&Path){
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+fn m1_name(w:Workspace)->&'static str{match w{
+    Workspace::Photo=>"selected.pcraft",Workspace::Vector=>"selected.vectorcraft",Workspace::Film=>"selected.fcproj",
+    Workspace::Effects=>"selected.ecproj",Workspace::Light=>"catalog",Workspace::Design=>"selected.designcraft",Workspace::Pdf=>"selected.pdf",
+}}
 struct Peer{
-    editor:Editor,dir:PathBuf,seq:u64,frames:u64,pointer:u64,keys:u64,edited:bool,finished:bool,
+    editor:Editor,dir:PathBuf,flow:Flow,seq:u64,frames:u64,pointer:u64,keys:u64,edited:bool,finished:bool,
 }
 impl Peer {
+    fn m1(&mut self,ctx:&Context,op:&str)->&'static str{
+        assert!(self.dir.parent().unwrap().join("m1-fixture").is_file(),"private synthetic document gate");
+        let action=match op{"m1_edit"=>Action::Edit,"m1_save"=>Action::SaveNew,"m1_open"=>Action::OpenSelected,"m1_finish"=>Action::Close,_=>unreachable!()};
+        let dirty=NativeEditor::dirty(&self.editor);
+        if let Err(fault)=self.flow.check(action,dirty){
+            return match fault{FlowFault::Dirty=>"m1_dirty",FlowFault::Order=>"m1_order",_=>unreachable!()};
+        }
+        let name=m1_name(Editor::WORKSPACE);let original=self.dir.join(name);
+        match action{
+            Action::Edit=>self.editor.m1_edit(),
+            Action::SaveNew=>{
+                if Editor::WORKSPACE!=Workspace::Light{assert!(!original.exists());}
+                self.editor.m1_save(ctx,&original);
+                if Editor::WORKSPACE!=Workspace::Light{assert!(original.is_file());}
+            }
+            Action::OpenSelected=>{
+                if Editor::WORKSPACE==Workspace::Light{
+                    // A native journal directory is not a single document file.
+                    self.editor.m1_open(ctx,&original);
+                }else{
+                    let admitted=self.dir.join("admitted");std::fs::create_dir(&admitted).unwrap();
+                    let pick=file_admission::SelectedFile::from_picker(Editor::WORKSPACE,file_admission::PickPurpose::OpenNative,original.clone()).unwrap();
+                    let path=file_admission::import_selected(pick,&admitted,name,128*1024*1024).unwrap();
+                    let original_bytes=std::fs::read(&original).unwrap();
+                    assert_eq!(original_bytes,std::fs::read(&path).unwrap());
+                    self.editor.m1_open(ctx,&path);
+                    assert_eq!(original_bytes,std::fs::read(&original).unwrap(),"native source file modified");
+                }
+            }
+            Action::Close=>{self.editor.m1_close();self.finished=true;}
+        }
+        self.flow.complete(action,NativeEditor::dirty(&self.editor)).unwrap();
+        match action{Action::Edit=>"m1_edited",Action::SaveNew=>"m1_saved",Action::OpenSelected=>"m1_opened",Action::Close=>"m1_closed"}
+    }
     fn command(&mut self,ctx:&Context){
         let file=self.dir.join("request");
         let Ok(meta)=std::fs::metadata(&file) else{return};
@@ -55,6 +100,7 @@ impl Peer {
         if seq==self.seq{return;}
         assert_eq!(seq,self.seq+1,"out of order proof request");
         let status=match op{
+            "m1_edit"|"m1_save"|"m1_open"|"m1_finish"=>self.m1(ctx,op),
             "state"=>{if self.edited{self.editor.assert_edited();}"state"},
             "edit"=>{assert!(!self.edited);self.editor.edit();self.editor.assert_edited();assert!(NativeEditor::dirty(&self.editor));self.edited=true;"edited"},
             "close"=>{assert!(NativeEditor::dirty(&self.editor),"test must exercise dirty refusal");"refused"},
@@ -130,6 +176,6 @@ fn main()->eframe::Result{
         cc.egui_ctx.set_embed_viewports(true);
         cc.egui_ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         cc.egui_ctx.request_repaint();
-        Ok(Box::new(Peer{editor,dir,seq:0,frames:0,pointer:0,keys:0,edited:false,finished:false}))
+        Ok(Box::new(Peer{editor,dir,flow:Flow::default(),seq:0,frames:0,pointer:0,keys:0,edited:false,finished:false}))
     }))
 }

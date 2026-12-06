@@ -23,9 +23,11 @@ def main():
     parser.add_argument("--lifecycle-only",action="store_true")
     parser.add_argument("--auto-restore",action="store_true")
     parser.add_argument("--live-files-only",action="store_true")
+    parser.add_argument("--m1-only",action="store_true")
     args=parser.parse_args()
-    require(sum((args.chooser_only,args.menu_preflight,args.restart_only,args.lifecycle_only,args.auto_restore,args.live_files_only))<=1,"conflicting test modes")
+    require(sum((args.chooser_only,args.menu_preflight,args.restart_only,args.lifecycle_only,args.auto_restore,args.live_files_only,args.m1_only))<=1,"conflicting test modes")
     shell,bins,base=(path.resolve(strict=True) for path in (args.shell,args.bins,args.base))
+    if args.m1_only:(base/"m1-fixture").write_text("private native document fixture\n")
     profile=base/"host-profile";profile.mkdir()
     env=dict(os.environ,MOSAIC_BATCH_DIR=str(base),MOSAIC_PEER_BIN_DIR=str(bins),HOME=str(profile))
     env.pop("WAYLAND_DISPLAY",None)
@@ -171,6 +173,29 @@ def main():
             require(ask("quit",allow_exit=True)==["quit"],"host quit ack")
             require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","clean root exit")
             print("MOSAIC_R12_NATIVE_CHOOSER_PREFLIGHT_PASS",flush=True)
+            return
+        if args.m1_only:
+            engines=("photocraft","vectorcraft","filmcraft","effectcraft","lightcraft","designcraft","pdfcraft")
+            for engine in engines:
+                open_editor(engine)
+                require(ask("m1_edit")[0]=="m1_edited","native edit "+engine)
+                # LightCraft is a journaled catalog, not an unsaved-document model.
+                expected="m1_order" if engine=="lightcraft" else "m1_dirty"
+                if engine=="lightcraft":
+                    require(ask("m1_open")[0] in ("m1_order","m1_dirty"),"catalog refused premature open")
+                else:
+                    require(ask("m1_open")[0]==expected,"dirty native open refused "+engine)
+                    require(ask("m1_finish")[0]=="m1_dirty","dirty native close refused "+engine)
+                require(ask("m1_save")[0]=="m1_saved","native save "+engine)
+                select("home");select(engine)
+                require(ask("m1_open")[0]=="m1_opened","selected native reopen "+engine)
+                require(ask("m1_finish")[0]=="m1_closed","acknowledged native close "+engine)
+                wait(lambda:status()==("home",{}),"closed native editor "+engine)
+                require((base/engine/"exit").read_text()=="clean\n","native clean shutdown")
+                print("MOSAIC_M1_NATIVE_DOCUMENT_PASS",engine,flush=True)
+            require(ask("quit",allow_exit=True)==["quit"],"M1 host quit")
+            require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","M1 clean host")
+            print("MOSAIC_M1_SEVEN_DOCUMENT_GATE_PASS",flush=True)
             return
         if args.live_files_only:
             for editor in ("filmcraft","photocraft"):
