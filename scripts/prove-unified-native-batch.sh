@@ -32,6 +32,7 @@ build_peer() (
   cp "$root/crates/mosaic-core/src/document_service.rs" "$module/document_service.rs"
   cp "$root/crates/mosaic-core/src/file_admission.rs" "$module/file_admission.rs"
   cp "$root/crates/mosaic-core/src/native_document_flow.rs" "$module/native_document_flow.rs"
+  cp "$root/crates/mosaic-core/src/save_publication.rs" "$module/save_publication.rs"
   cp "$root/integration/native-composition/batch-$engine.rs" "$module/editor.rs"
   python3 - "$root/integration/native-composition/batch-peer.rs" "$entry" "$engine" <<'PY'
 import pathlib,sys
@@ -93,6 +94,10 @@ timeout 600s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/pyth
 for engine in photocraft filmcraft vectorcraft effectcraft lightcraft designcraft pdfcraft; do
   grep -Fx "MOSAIC_M1_NATIVE_DOCUMENT_PASS $engine" "$scratch/m1.log"
 done
+for engine in photocraft filmcraft vectorcraft effectcraft designcraft pdfcraft; do
+  grep -Fx "MOSAIC_M2_NATIVE_PUBLICATION_PASS $engine" "$scratch/m1.log"
+done
+echo MOSAIC_M2_SIX_NATIVE_PUBLICATION_GATE_PASS
 grep -Fx MOSAIC_M1_SEVEN_DOCUMENT_GATE_PASS "$scratch/m1.log"
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/m1.log"
 git diff --exit-code -- apps/photocraft apps/filmcraft apps/vectorcraft apps/effectcraft apps/lightcraft apps/designcraft apps/pdfcraft Cargo.lock
