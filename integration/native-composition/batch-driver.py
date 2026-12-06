@@ -65,10 +65,18 @@ def main():
             key,x,y=line.split()
             if key==name:return int(x),int(y)
     def click(name):
+        # Deliver distinct motion/down/up events to the real native chrome. The
+        # peer may own X11 keyboard focus; the pointer must still hit the host.
         x,y=wait(lambda:layout_position(name),name)
         g=host.get_geometry()
-        xtest.fake_input(d,X.MotionNotify,x=g.x+x,y=g.y+y)
-        xtest.fake_input(d,X.ButtonPress,1);xtest.fake_input(d,X.ButtonRelease,1);d.sync()
+        xtest.fake_input(d,X.MotionNotify,x=g.x+x,y=g.y+y);d.sync()
+        time.sleep(.12)
+        hit=host.query_pointer()
+        require(hit.same_screen and hit.child==X.NONE and abs(hit.win_x-x)<=1 and abs(hit.win_y-y)<=1,
+                f"chrome pointer target {name}: child={hit.child} xy={hit.win_x},{hit.win_y} expected={x},{y}")
+        xtest.fake_input(d,X.ButtonPress,1);d.sync()
+        time.sleep(.12)
+        xtest.fake_input(d,X.ButtonRelease,1);d.sync()
     def topology(active):
         name,peers=status()
         require(name==active,f"unexpected active {name}")
@@ -94,6 +102,10 @@ def main():
     def open_editor(name):
         open_chooser(name)
         click("open_"+name)
+        # Wait for the chooser action to be admitted before waiting for native
+        # startup. This distinguishes a missed UI click from a peer startup
+        # failure; do not replay commands or relax any seven-engine assertion.
+        wait(lambda:status()[0]==name or name in status()[1],"chooser accepted "+name,seconds=10)
         wait(lambda:status()[0]==name and status()[1].get(name,(0,0,0))[2]==1,"open "+name,seconds=110)
         time.sleep(.3);topology(name)
     def pointer_and_keys(name):

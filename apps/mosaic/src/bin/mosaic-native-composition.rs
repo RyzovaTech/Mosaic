@@ -213,7 +213,9 @@ impl Host{
         }
         self.surfaces.focus(focused).unwrap();
         if self.focus_needed{
-            if let Some(xid)=native_focus{
+            if self.chooser{
+                self.conn.set_input_focus(InputFocus::PARENT,self.window,x11rb::CURRENT_TIME).unwrap().check().unwrap();self.focus_needed=false;
+            }else if let Some(xid)=native_focus{
                 self.conn.set_input_focus(InputFocus::PARENT,xid,x11rb::CURRENT_TIME).unwrap().check().unwrap();self.focus_needed=false;
             }else if active.is_none()||self.faults.iter().any(|(w,_)|Some(*w)==active){
                 self.conn.set_input_focus(InputFocus::PARENT,self.window,x11rb::CURRENT_TIME).unwrap().check().unwrap();self.focus_needed=false;
@@ -339,7 +341,12 @@ impl eframe::App for Host{
                     if r.clicked(){page=Some(Page::Editor(w));}
                 }
                 let r=ui.add_enabled(self.peers.len()<Workspace::ALL.len()&&self.pending.is_none(),egui::Button::new("+ Workspace"));record(&mut layout,"plus",&r,ppp);
-                if r.clicked(){self.chooser=!self.chooser;}
+                if r.clicked(){
+                    self.chooser=!self.chooser;
+                    // The host owns chooser input while it is visible. Do not
+                    // let the currently selected peer retain keyboard focus.
+                    self.focus_needed=true;
+                }
                 ui.label("Native composition • private fixture");
             });
             if self.chooser{
