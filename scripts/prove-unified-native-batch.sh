@@ -32,6 +32,7 @@ build_peer() (
   cp "$root/crates/mosaic-core/src/document_service.rs" "$module/document_service.rs"
   cp "$root/crates/mosaic-core/src/file_admission.rs" "$module/file_admission.rs"
   cp "$root/crates/mosaic-core/src/native_document_flow.rs" "$module/native_document_flow.rs"
+  cp "$root/crates/mosaic-core/src/save_publication.rs" "$module/save_publication.rs"
   cp "$root/integration/native-composition/batch-$engine.rs" "$module/editor.rs"
   python3 - "$root/integration/native-composition/batch-peer.rs" "$entry" "$engine" <<'PY'
 import pathlib,sys

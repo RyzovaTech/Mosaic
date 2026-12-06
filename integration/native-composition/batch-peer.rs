@@ -13,6 +13,7 @@ use workspace::Workspace;
 use document_service::{FileOperation,FileFault,LiveNativeDocument};
 #[path="mosaic_composition/file_admission.rs"] mod file_admission;
 #[path="mosaic_composition/native_document_flow.rs"] mod native_document_flow;
+#[path="mosaic_composition/save_publication.rs"] mod save_publication;
 use native_document_flow::{Action,Flow,Fault as FlowFault};
 
 trait NativeEditor: Sized {
@@ -82,6 +83,18 @@ impl Peer {
                     assert_eq!(original_bytes,std::fs::read(&path).unwrap());
                     self.editor.m1_open(ctx,&path);
                     assert_eq!(original_bytes,std::fs::read(&original).unwrap(),"native source file modified");
+                    // M2 publication proof: real native bytes, distinct selected output.
+                    // This does not bind the editor to the published copy or clear its dirty state.
+                    let target=self.dir.join("published");std::fs::create_dir(&target).unwrap();
+                    let dest=target.join(name);
+                    let pick=file_admission::SelectedFile::from_picker(Editor::WORKSPACE,file_admission::PickPurpose::SaveNew,dest.clone()).unwrap();
+                    let outcome=save_publication::publish_new(Editor::WORKSPACE,pick,&path,128*1024*1024).unwrap();
+                    assert_eq!(outcome,save_publication::Publication::Published(dest.clone()));
+                    assert_eq!(std::fs::read(&dest).unwrap(),original_bytes);
+                    let pick=file_admission::SelectedFile::from_picker(Editor::WORKSPACE,file_admission::PickPurpose::SaveNew,dest.clone()).unwrap();
+                    assert!(save_publication::publish_new(Editor::WORKSPACE,pick,&path,128*1024*1024).is_err());
+                    assert_eq!(std::fs::read(&dest).unwrap(),original_bytes);
+                    println!("MOSAIC_M2_NATIVE_PUBLICATION_PASS {}",Editor::NAME);
                 }
             }
             Action::Close=>{self.editor.m1_close();self.finished=true;}

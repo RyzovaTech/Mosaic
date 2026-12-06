@@ -14,6 +14,8 @@ pub mod document_service;
 pub mod universal_project;
 pub mod file_admission;
 pub mod native_document_flow;
+pub mod save_publication;
+pub mod native_sessions;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocumentId(u64);
