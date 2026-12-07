@@ -87,6 +87,12 @@ impl NativeEditor for Editor{
         assert_eq!(self.app.session.active().unwrap().doc.id,id);
         assert_eq!(self.app.session.active().unwrap().path.as_deref(),path.to_str());
         assert!(!NativeEditor::dirty(self));self.assert_edited();
+        // An actual upstream PNG export becomes a shared project asset.
+        let state=self.app.session.active().unwrap();
+        let bytes=photocraft_io::export(&state.doc,"shared.png",&Default::default()).unwrap().bytes;
+        assert_eq!(photocraft_codecs::decode(&bytes).unwrap().data().to_vec(),self.pixels());
+        std::fs::write(path.with_file_name("shared.png"),bytes).unwrap();
+        println!("MOSAIC_M3_NATIVE_ASSET_EXPORT_PASS");
         println!("MOSAIC_M2_PHOTO_SAVE_ACK_PASS");
     }
     fn m1_open(&mut self,_:&Context,path:&Path){
