@@ -32,9 +32,16 @@ impl NativeEditor for Editor{
     }
     fn m1_save(&mut self,_:&Context,path:&Path){self.0.session.execute("file.saveAs",&json!({"path":path})).unwrap();}
     fn m1_open(&mut self,_:&Context,path:&Path){
-        let s=&mut self.0.session;let i=s.active_index().unwrap();s.close_document(i);
-        s.execute("file.open",&json!({"path":path})).unwrap();
+        let s=&mut self.0.session;let i=s.active_index().unwrap();let uid=s.doc().unwrap().uid;
+        let invalid=path.with_file_name("invalid.designcraft");std::fs::write(&invalid,b"invalid native design payload").unwrap();
+        assert!(s.execute("file.open",&json!({"path":invalid})).is_err());
+        assert_eq!(s.documents().len(),1);assert_eq!(s.doc().unwrap().uid,uid);assert!(!s.doc().unwrap().is_dirty());
         assert_eq!(s.execute("document.inspect",&json!({})).unwrap()["stories"],*self.1.as_ref().unwrap());
+        s.execute("file.open",&json!({"path":path})).unwrap();
+        assert_eq!(s.documents().len(),2);assert_ne!(s.doc().unwrap().uid,uid);
+        assert_eq!(s.execute("document.inspect",&json!({})).unwrap()["stories"],*self.1.as_ref().unwrap());
+        s.close_document(i);assert_eq!(s.documents().len(),1);
+        println!("MOSAIC_M2_NATIVE_OPEN_PRESERVED_PASS designcraft");
     }
     fn m1_close(&mut self){let s=&mut self.0.session;let i=s.active_index().unwrap();s.close_document(i);assert!(s.documents().is_empty());}
     fn shutdown(&mut self){assert!(self.0.session.documents().is_empty());}

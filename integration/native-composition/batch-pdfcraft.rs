@@ -47,14 +47,31 @@ impl NativeEditor for Editor{
     }
     fn m1_save(&mut self,_:&Context,path:&Path){
         let (_,id)=self.0.active_ids().unwrap();let bytes=self.0.session.save_bytes(id).unwrap();self.0.session.check_save(id,&bytes).unwrap();
-        use std::io::Write;let mut out=std::fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap();
-        out.write_all(bytes.as_slice()).unwrap();out.sync_all().unwrap();drop(out);
+        let occupied=path.with_file_name("occupied.pdf");std::fs::write(&occupied,b"existing bytes").unwrap();
+        let previous=self.0.session.get(id).unwrap().path.clone();
+        assert!(publish_fixture_bytes(Workspace::Pdf,&occupied,bytes.as_slice()).is_err());
+        assert_eq!(std::fs::read(&occupied).unwrap(),b"existing bytes");
+        assert!(self.0.session.get(id).unwrap().dirty);assert_eq!(self.0.session.get(id).unwrap().path,previous);
+        publish_fixture_bytes(Workspace::Pdf,path,bytes.as_slice()).unwrap();
         self.0.session.mark_saved(id,bytes,Some(path.to_str().unwrap().into())).unwrap();
+        assert!(!self.0.session.get(id).unwrap().dirty);
+        assert_eq!(self.0.session.get(id).unwrap().path.as_deref(),path.to_str());
+        println!("MOSAIC_M2_PDF_SAVE_ACK_PASS");
     }
     fn m1_open(&mut self,c:&Context,path:&Path){
-        let bytes=std::fs::read(path).unwrap();let (i,_)=self.0.active_ids().unwrap();self.0.close_tab(i);
+        let (i,old)=self.0.active_ids().unwrap();let previous=self.0.session.get(old).unwrap().path.clone();
+        let invalid=path.with_file_name("invalid.pdf");std::fs::write(&invalid,b"%PDF-1.7\ninvalid native PDF payload").unwrap();
+        assert!(self.0.open_bytes(c,"invalid.pdf",Some(invalid.to_str().unwrap().into()),std::fs::read(&invalid).unwrap()).is_err());
+        assert_eq!(self.0.views.len(),1);assert_eq!(self.0.active_ids().unwrap().1,old);
+        assert_eq!(self.0.session.get(old).unwrap().path,previous);
+        assert_eq!(self.0.session.get(old).unwrap().info.pages[0].rotation,90);
+        assert!(!self.0.session.get(old).unwrap().dirty);
+        let bytes=std::fs::read(path).unwrap();
         self.0.open_bytes(c,"selected.pdf",Some(path.to_str().unwrap().into()),bytes).unwrap();
-        let (_,id)=self.0.active_ids().unwrap();assert_eq!(self.0.session.get(id).unwrap().info.pages[0].rotation,90);
+        assert_eq!(self.0.views.len(),2);let (_,id)=self.0.active_ids().unwrap();assert_ne!(id,old);
+        assert_eq!(self.0.session.get(id).unwrap().info.pages[0].rotation,90);
+        self.0.close_tab(i);assert_eq!(self.0.views.len(),1);
+        println!("MOSAIC_M2_NATIVE_OPEN_PRESERVED_PASS pdfcraft");
     }
     fn m1_close(&mut self){let (i,_)=self.0.active_ids().unwrap();self.0.close_tab(i);assert!(self.0.views.is_empty());}
     fn shutdown(&mut self){self.0.on_exit(None);}

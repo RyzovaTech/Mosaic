@@ -32,9 +32,20 @@ impl NativeEditor for Editor{
         assert!(lightcraft_engine::library::is_library(path));self.0.session.persist().unwrap();self.0.session.flush_log().unwrap();
     }
     fn m1_open(&mut self,_:&Context,path:&Path){
-        let s=&mut self.0.session;s.close_library().unwrap();s.open_library(path,false).unwrap();
-        let photo=s.catalog.photos().find(|p|Some(p.id.0)==self.1).expect("persisted edited photo");
+        let s=&mut self.0.session;
+        // A catalog is a directory with journal/lock semantics, not a file.
+        let invalid=path.with_file_name("not-a-library.txt");std::fs::write(&invalid,b"not a catalog").unwrap();
+        assert!(s.check_library(&invalid).is_err());
+        assert!(s.open_library(&invalid,false).is_err());
+        let photo=s.catalog.photos().find(|p|Some(p.id.0)==self.1).expect("current catalog retained");
         assert_eq!(photo.develop.light.exposure,1.25);
+        assert!(s.unsaved().is_none());
+        // Same-library native reopen retains the lock, flushes the journal,
+        // and rehydrates the catalog without closing first.
+        s.open_library(path,false).unwrap();
+        let photo=s.catalog.photos().find(|p|Some(p.id.0)==self.1).expect("persisted edited photo");
+        assert_eq!(photo.develop.light.exposure,1.25);assert!(s.unsaved().is_none());
+        println!("MOSAIC_M2_NATIVE_OPEN_PRESERVED_PASS lightcraft");
     }
     fn m1_close(&mut self){self.0.session.close_library().unwrap();}
     fn shutdown(&mut self){assert!(self.0.shutdown(std::time::Duration::from_secs(30)));}

@@ -16,6 +16,32 @@ use document_service::{FileOperation,FileFault,LiveNativeDocument};
 #[path="mosaic_composition/save_publication.rs"] mod save_publication;
 use native_document_flow::{Action,Flow,Fault as FlowFault};
 
+// Fixture-only serialization boundary. Native callers provide the bytes for the
+// selected FINAL path; do not rebase linked assets through a staging filename.
+// The caller must acknowledge only a confirmed durable publication.
+#[allow(dead_code)]
+fn publish_fixture_bytes(workspace:Workspace,path:&Path,bytes:&[u8])->std::io::Result<()>{
+    use std::io::{Error,ErrorKind,Write};
+    const MAX:usize=128*1024*1024;
+    if bytes.len()>MAX{return Err(Error::new(ErrorKind::InvalidData,"native payload too large"));}
+    let pick=file_admission::SelectedFile::from_picker(workspace,file_admission::PickPurpose::SaveNew,path.into())?;
+    let stage=path.with_extension("mosaic-bytes-stage");
+    std::fs::create_dir(&stage)?;
+    let result=(||{
+        let source=stage.join("payload");
+        let mut out=std::fs::OpenOptions::new().write(true).create_new(true).open(&source)?;
+        out.write_all(bytes)?;out.sync_all()?;drop(out);
+        match save_publication::publish_new(workspace,pick,&source,MAX as u64){
+            Ok(save_publication::Publication::Published(_))=>Ok(()),
+            Ok(save_publication::Publication::PublishedDurabilityUnknown(_))=>Err(Error::other("published; durability unknown; do not retry blindly")),
+            Err(save_publication::SaveError::Io(e))=>Err(e),
+            Err(e)=>Err(Error::other(format!("{e:?}"))),
+        }
+    })();
+    if let Err(e)=std::fs::remove_dir_all(&stage){eprintln!("private native staging cleanup: {e}");}
+    result
+}
+
 trait NativeEditor: Sized {
     const WORKSPACE:Workspace;
     const NAME:&'static str;

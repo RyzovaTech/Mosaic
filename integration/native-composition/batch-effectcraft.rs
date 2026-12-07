@@ -31,12 +31,41 @@ impl NativeEditor for Editor{
         assert!(info["layers"].to_string().contains("Mosaic M1 native solid"));self.1=Some(info["layers"].clone());
     }
     fn m1_save(&mut self,_:&Context,path:&Path){
-        self.0.session.execute("file.saveAs",json!({"path":path})).unwrap();
+        let s=&mut self.0.session;let prior=s.path.clone();let revision=s.saved_revision;
+        let occupied=path.with_file_name("occupied.ecproj");std::fs::write(&occupied,b"existing bytes").unwrap();
+        assert!(save_native(s,&occupied).is_err());assert_eq!(std::fs::read(&occupied).unwrap(),b"existing bytes");
+        assert!(s.is_dirty());assert_eq!(s.path,prior);assert_eq!(s.saved_revision,revision);
+        assert_eq!(s.execute("comp.info",json!({})).unwrap()["layers"],*self.1.as_ref().unwrap());
+        save_native(s,path).unwrap();assert!(!s.is_dirty());assert_eq!(s.path.as_deref(),path.to_str());
+        println!("MOSAIC_M2_EFFECT_SAVE_ACK_PASS");
     }
     fn m1_open(&mut self,_:&Context,path:&Path){
-        let s=&mut self.0.session;s.execute("file.closeProject",json!({})).unwrap();s.execute("file.open",json!({"path":path})).unwrap();
+        let s=&mut self.0.session;assert!(!s.is_dirty());let prior=s.path.clone();let revision=s.revision;
+        let invalid=path.with_file_name("invalid.ecproj");std::fs::write(&invalid,b"invalid native effects payload").unwrap();
+        assert!(s.execute("file.open",json!({"path":invalid})).is_err());
+        assert_eq!(s.path,prior);assert_eq!(s.revision,revision);assert!(!s.is_dirty());
+        assert_eq!(s.execute("comp.info",json!({})).unwrap()["layers"],*self.1.as_ref().unwrap());
+        // Native decoder validates before replacement; do not close first.
+        s.execute("file.open",json!({"path":path})).unwrap();
         let info=s.execute("comp.info",json!({})).unwrap();assert_eq!(info["layers"],*self.1.as_ref().unwrap());
+        println!("MOSAIC_M2_NATIVE_OPEN_PRESERVED_PASS effectcraft");
     }
     fn m1_close(&mut self){self.0.session.execute("file.closeProject",json!({})).unwrap();}
     fn shutdown(&mut self){self.0.on_exit();}
+}
+
+struct FixtureEffectsWriter{original:std::sync::Arc<dyn effectcraft_engine::Services>,target:PathBuf}
+impl effectcraft_engine::Services for FixtureEffectsWriter{
+    fn read_file(&self,path:&str)->std::io::Result<Vec<u8>>{self.original.read_file(path)}
+    fn read_file_bounded(&self,path:&str,max:u64)->std::io::Result<Vec<u8>>{self.original.read_file_bounded(path,max)}
+    fn write_file(&self,path:&str,bytes:&[u8])->std::io::Result<()>{
+        if Path::new(path)!=self.target{return Err(std::io::Error::other("unexpected fixture save target"));}
+        publish_fixture_bytes(Workspace::Effects,&self.target,bytes)
+    }
+}
+fn save_native(s:&mut effectcraft_engine::Session,path:&Path)->effectcraft_engine::Result<serde_json::Value>{
+    let original=std::sync::Arc::clone(&s.services);
+    s.services=std::sync::Arc::new(FixtureEffectsWriter{original:std::sync::Arc::clone(&original),target:path.into()});
+    let result=s.execute("file.saveAs",json!({"path":path}));
+    s.services=original;result
 }
