@@ -109,6 +109,12 @@ for engine in VECTOR FILM EFFECT PDF; do
   grep -Fx "MOSAIC_M2_${engine}_SAVE_ACK_PASS" "$scratch/m1.log"
 done
 echo MOSAIC_M2_REMAINING_NATIVE_TRANSACTION_GATE_PASS
+for engine in photocraft vectorcraft designcraft pdfcraft; do
+  grep -Fx "MOSAIC_M24_NATIVE_TAB_PROJECTION_PASS $engine" "$scratch/m1.log"
+done
+grep -Fx MOSAIC_M24_FILM_SAVE_AS_ROLLBACK_PASS "$scratch/m1.log"
+grep -Fx MOSAIC_M24_DESIGN_SAFE_COPY_PASS "$scratch/m1.log"
+echo MOSAIC_M24_NATIVE_DOCUMENT_GATE_PASS
 grep -Fx MOSAIC_M1_SEVEN_DOCUMENT_GATE_PASS "$scratch/m1.log"
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/m1.log"
 git diff --exit-code -- apps/photocraft apps/filmcraft apps/vectorcraft apps/effectcraft apps/lightcraft apps/designcraft apps/pdfcraft Cargo.lock
@@ -136,5 +142,9 @@ timeout 600s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/pyth
 grep -Fx MOSAIC_R13_REOPEN_AND_LOSS_PASS "$scratch/lifecycle.log"
 grep -Fx MOSAIC_R13_SEVEN_CONCURRENT_PASS "$scratch/lifecycle.log"
 grep -Fx MOSAIC_R13_LIFECYCLE_PASS "$scratch/lifecycle.log"
+for engine in vectorcraft filmcraft effectcraft lightcraft designcraft pdfcraft; do
+  grep -Fx "MOSAIC_M24_HOME_INPUT_ISOLATION_PASS $engine" "$scratch/lifecycle.log"
+done
+echo MOSAIC_M24_NATIVE_FOCUS_GATE_PASS
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/lifecycle.log"
 echo MOSAIC_R13_NATIVE_LIFECYCLE_GATE_PASS

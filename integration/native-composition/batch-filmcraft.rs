@@ -60,7 +60,15 @@ impl NativeEditor for Editor{
         s.services=original;
         assert!(refused.is_err());assert_eq!(std::fs::read(&occupied).unwrap(),b"existing bytes");
         assert!(s.is_dirty());assert_eq!(s.path,prior);assert_eq!(s.saved_revision,revision);
-        self.assert_edited();
+        let before=std::sync::Arc::clone(&s.project);let before_revision=s.revision;
+        // Exercise the real Save As failure too: upstream renames before write.
+        assert_eq!(LiveNativeDocument::save_new(self,&occupied),Err(FileFault::Native));
+        let s=&self.0.session;
+        assert!(std::sync::Arc::ptr_eq(&before,&s.project));
+        assert_eq!(s.revision,before_revision);assert_eq!(s.saved_revision,revision);
+        assert_eq!(s.path,prior);assert!(s.is_dirty());
+        assert_eq!(std::fs::read(&occupied).unwrap(),b"existing bytes");
+        self.assert_edited();println!("MOSAIC_M24_FILM_SAVE_AS_ROLLBACK_PASS");
         self.live_file(FileOperation::SaveNew,path).unwrap();self.assert_edited();
         assert_eq!(self.0.session.path.as_deref(),path.to_str());assert!(!self.0.session.is_dirty());
         println!("MOSAIC_M2_FILM_SAVE_ACK_PASS");
@@ -84,9 +92,16 @@ impl LiveNativeDocument for Editor{
         let s=&mut self.0.session;
         let original=std::sync::Arc::clone(&s.services);
         s.services=std::sync::Arc::new(FixtureFilmWriter{original:std::sync::Arc::clone(&original),target:path.into()});
+        let before=std::sync::Arc::clone(&s.project);
         let result=s.execute("file.saveAs",json!({"path":path}));
         s.services=original;
-        result.map_err(|_|FileFault::Native)?;Ok(())
+        if result.is_err(){
+            // Original Save As changes project/root name before the writer is
+            // called. Keep the exact prior allocation, including all edits.
+            s.project=before;
+            return Err(FileFault::Native);
+        }
+        Ok(())
     }
     fn reopen_saved(&mut self,path:&Path)->Result<(),FileFault>{
         if self.0.session.is_dirty(){return Err(FileFault::Dirty);}

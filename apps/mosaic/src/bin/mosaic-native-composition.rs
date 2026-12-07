@@ -9,6 +9,7 @@ mod linux {
 use eframe::egui;
 use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest};
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
+use mosaic_core::native_ui::{parse_native_tabs,FocusOwner,focus_owner};
 use std::{fs,path::{Path,PathBuf},process::{Child,Command,Stdio},time::{Duration,Instant}};
 use x11rb::{connection::Connection,protocol::xproto::*,rust_connection::RustConnection};
 
@@ -213,12 +214,14 @@ impl Host{
         }
         self.surfaces.focus(focused).unwrap();
         if self.focus_needed{
-            if self.chooser{
-                self.conn.set_input_focus(InputFocus::PARENT,self.window,x11rb::CURRENT_TIME).unwrap().check().unwrap();self.focus_needed=false;
-            }else if let Some(xid)=native_focus{
-                self.conn.set_input_focus(InputFocus::PARENT,xid,x11rb::CURRENT_TIME).unwrap().check().unwrap();self.focus_needed=false;
-            }else if active.is_none()||self.faults.iter().any(|(w,_)|Some(*w)==active){
-                self.conn.set_input_focus(InputFocus::PARENT,self.window,x11rb::CURRENT_TIME).unwrap().check().unwrap();self.focus_needed=false;
+            let blocked=active.is_none()||self.faults.iter().any(|(w,_)|Some(*w)==active);
+            match focus_owner(active,self.chooser,blocked,native_focus.is_some()){
+                FocusOwner::Chrome=>{
+                    self.conn.set_input_focus(InputFocus::PARENT,self.window,x11rb::CURRENT_TIME).unwrap().check().unwrap();self.focus_needed=false;
+                }
+                FocusOwner::Native(_)=>{
+                    self.conn.set_input_focus(InputFocus::PARENT,native_focus.expect("ready native focus"),x11rb::CURRENT_TIME).unwrap().check().unwrap();self.focus_needed=false;
+                }
             }
         }
         self.conn.flush().unwrap();
@@ -349,6 +352,15 @@ impl eframe::App for Host{
                 }
                 ui.label("Native composition • private fixture");
             });
+            // Original document tabs stay in the original editor. A compact
+            // count is derived from its live session, not from fixture commands.
+            if let Some(p)=self.peers.iter().find(|p|Some(p.w)==self.active()&&p.ready){
+                if let Some(record)=bounded(&p.dir,"native-tabs",4096){
+                    if let Ok(Some(tabs))=parse_native_tabs(&record){
+                        ui.label(format!("{} native document(s)",tabs.ids.len()));
+                    }
+                }
+            }
             if self.chooser{
                 ui.horizontal_wrapped(|ui|{
                     for w in Workspace::ALL{

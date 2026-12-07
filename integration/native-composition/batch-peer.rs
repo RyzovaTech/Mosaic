@@ -42,6 +42,20 @@ fn publish_fixture_bytes(workspace:Workspace,path:&Path,bytes:&[u8])->std::io::R
     result
 }
 
+// Read-only metadata from the original live session. No titles, paths, or
+// clipboard contents cross this private proof channel. Other project/catalog
+// engines intentionally report unsupported rather than invented document IDs.
+#[derive(Clone,Debug,PartialEq,Eq)]
+struct NativeTabs{active:Option<u64>,ids:Vec<u64>}
+impl NativeTabs{
+    fn record(&self)->String{
+        let mut ids=self.ids.clone();ids.sort_unstable();ids.dedup();
+        assert_eq!(ids.len(),self.ids.len());
+        assert_eq!(self.active.is_none(),ids.is_empty());
+        assert!(self.active.is_none_or(|id|ids.contains(&id)));
+        format!("{} {}\n",self.active.map_or("-".into(),|id|id.to_string()),self.ids.iter().map(u64::to_string).collect::<Vec<_>>().join(" "))
+    }
+}
 trait NativeEditor: Sized {
     const WORKSPACE:Workspace;
     const NAME:&'static str;
@@ -50,6 +64,7 @@ trait NativeEditor: Sized {
     fn logic(&mut self,ctx:&Context,frame:&mut Frame);
     fn draw(&mut self,ui:&mut Ui,frame:&mut Frame);
     fn dirty(&self)->bool;
+    fn native_tabs(&self)->Option<NativeTabs>{None}
     fn edit(&mut self){panic!("not a staged edit fixture");}
     fn assert_edited(&mut self){panic!("not a staged edit fixture");}
     fn gesture(&mut self)->&'static str{"unsupported"}
@@ -79,7 +94,7 @@ fn m1_name(w:Workspace)->&'static str{match w{
     Workspace::Effects=>"selected.ecproj",Workspace::Light=>"catalog",Workspace::Design=>"selected.designcraft",Workspace::Pdf=>"selected.pdf",
 }}
 struct Peer{
-    editor:Editor,dir:PathBuf,flow:Flow,seq:u64,frames:u64,pointer:u64,keys:u64,edited:bool,finished:bool,
+    editor:Editor,dir:PathBuf,flow:Flow,seq:u64,frames:u64,pointer:u64,keys:u64,edited:bool,finished:bool,last_tabs:Option<String>,
 }
 impl Peer {
     fn m1(&mut self,ctx:&Context,op:&str)->&'static str{
@@ -181,7 +196,13 @@ impl App for Peer{
         self.frames+=1;
         if self.frames==1{publish(&self.dir,"drawn","1\n");}
         self.command(&ctx);
-        if !self.finished{ctx.request_repaint_after(Duration::from_millis(40));}
+        if !self.finished{
+            let tabs=self.editor.native_tabs().map(|s|s.record()).unwrap_or_else(||"unsupported\n".into());
+            if self.last_tabs.as_ref()!=Some(&tabs){
+                publish(&self.dir,"native-tabs",&tabs);self.last_tabs=Some(tabs);
+            }
+            ctx.request_repaint_after(Duration::from_millis(40));
+        }
     }
     EXIT_HOOK
         assert!(self.finished&&!NativeEditor::dirty(&self.editor),"unexpected peer exit");
@@ -215,6 +236,6 @@ fn main()->eframe::Result{
         cc.egui_ctx.set_embed_viewports(true);
         cc.egui_ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         cc.egui_ctx.request_repaint();
-        Ok(Box::new(Peer{editor,dir,flow:Flow::default(),seq:0,frames:0,pointer:0,keys:0,edited:false,finished:false}))
+        Ok(Box::new(Peer{editor,dir,flow:Flow::default(),seq:0,frames:0,pointer:0,keys:0,edited:false,finished:false,last_tabs:None}))
     }))
 }
