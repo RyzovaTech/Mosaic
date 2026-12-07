@@ -36,6 +36,10 @@ impl NativeEditor for Editor{
     fn raw(&mut self,c:&Context,r:&mut RawInput){self.app.raw_input_hook(c,r);}
     fn logic(&mut self,c:&Context,f:&mut Frame){self.app.logic(c,f);}
     fn draw(&mut self,u:&mut Ui,f:&mut Frame){self.app.ui(u,f);}
+    fn native_tabs(&self)->Option<NativeTabs>{
+        let s=&self.app.session;
+        Some(NativeTabs{active:s.active().map(|d|d.doc.id.0),ids:s.documents().iter().map(|d|d.doc.id.0).collect()})
+    }
     fn dirty(&self)->bool{self.app.session.documents().iter().any(|d|d.is_dirty())}
     fn edit(&mut self){
         let before=self.pixels();

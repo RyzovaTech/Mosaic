@@ -26,6 +26,10 @@ impl NativeEditor for Editor{
     fn raw(&mut self,c:&Context,r:&mut RawInput){self.0.raw_input_hook(c,r);}
     fn logic(&mut self,c:&Context,f:&mut Frame){self.0.logic(c,f);}
     fn draw(&mut self,u:&mut Ui,f:&mut Frame){self.0.ui(u,f);}
+    fn native_tabs(&self)->Option<NativeTabs>{
+        let mut ids:Vec<u64>=self.0.views.iter().map(|v|v.id.0).collect();ids.sort_unstable();ids.dedup();
+        Some(NativeTabs{active:self.0.active_ids().map(|(_,id)|id.0),ids})
+    }
     fn dirty(&self)->bool{self.0.views.iter().any(|v|self.0.session.get(v.id).is_some_and(|d|d.dirty))}
     fn verify_fixture(&mut self,c:&Context,dir:&Path){
         let (i,id)=self.0.active_ids().unwrap();

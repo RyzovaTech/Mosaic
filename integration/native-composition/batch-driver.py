@@ -190,6 +190,12 @@ def main():
             engines=("photocraft","vectorcraft","filmcraft","effectcraft","lightcraft","designcraft","pdfcraft")
             for engine in engines:
                 open_editor(engine)
+                if engine in ("photocraft","vectorcraft","designcraft","pdfcraft"):
+                    def live_tabs():
+                        record=read(engine+"/native-tabs").split()
+                        return record if len(record)==2 and record[0]==record[1] and record[0].isdigit() else None
+                    wait(live_tabs,"original single-document identity "+engine)
+                    print("MOSAIC_M24_NATIVE_TAB_PROJECTION_PASS "+engine,flush=True)
                 require(ask("m1_edit")[0]=="m1_edited","native edit "+engine)
                 # LightCraft is a journaled catalog, not an unsaved-document model.
                 expected="m1_order" if engine=="lightcraft" else "m1_dirty"
@@ -221,6 +227,11 @@ def main():
                     for marker in markers:
                         require(marker in log_lines,"missing native transaction proof "+marker)
                         print(marker,flush=True)
+                extra={"filmcraft":"MOSAIC_M24_FILM_SAVE_AS_ROLLBACK_PASS","designcraft":"MOSAIC_M24_DESIGN_SAFE_COPY_PASS"}
+                if engine in extra:
+                    marker=extra[engine]
+                    require(marker in (base/engine/"peer.log").read_text().splitlines(),"missing native safety proof "+marker)
+                    print(marker,flush=True)
                 print("MOSAIC_M1_NATIVE_DOCUMENT_PASS",engine,flush=True)
             require(ask("quit",allow_exit=True)==["quit"],"M1 host quit")
             require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","M1 clean host")
@@ -291,6 +302,16 @@ def main():
             for name in ("vectorcraft","filmcraft","effectcraft","lightcraft","designcraft","pdfcraft"):
                 open_editor(name)
                 if name=="filmcraft":require(ask("edit")[-2:]==["1","1"],"dirty Film fixture")
+                # Each native editor receives real keyboard input while active;
+                # Home owns focus without broadcasting to any hidden editor.
+                before=int(ask("state")[3])
+                select("home")
+                require(d.get_input_focus().focus.id==host.id,"Home must own keyboard focus")
+                chord("Escape")
+                select(name)
+                after=int(ask("state")[3])
+                require(after==before,"hidden editor received Home keyboard event "+name)
+                print("MOSAIC_M24_HOME_INPUT_ISOLATION_PASS "+name,flush=True)
             expected={"photocraft","vectorcraft","filmcraft","effectcraft","lightcraft","designcraft","pdfcraft"}
             for name in sorted(expected):
                 select(name)

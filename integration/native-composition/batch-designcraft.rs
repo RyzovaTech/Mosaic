@@ -13,6 +13,10 @@ impl NativeEditor for Editor{
     fn raw(&mut self,c:&Context,r:&mut RawInput){self.0.raw_input_hook(c,r);}
     fn logic(&mut self,c:&Context,_:&mut Frame){self.0.logic(c);}
     fn draw(&mut self,u:&mut Ui,_:&mut Frame){self.0.ui(u);}
+    fn native_tabs(&self)->Option<NativeTabs>{
+        let s=&self.0.session;
+        Some(NativeTabs{active:s.active().map(|d|d.uid),ids:s.documents().iter().map(|d|d.uid).collect()})
+    }
     fn dirty(&self)->bool{self.0.session.documents().iter().any(|d|d.is_dirty())}
     fn verify_fixture(&mut self,_:&Context,dir:&Path){
         let s=&mut self.0.session;
@@ -30,7 +34,30 @@ impl NativeEditor for Editor{
         let info=s.execute("document.inspect",&json!({})).unwrap();
         assert!(info["stories"].to_string().contains("Mosaic M1 native frame"));self.1=Some(info["stories"].clone());
     }
-    fn m1_save(&mut self,_:&Context,path:&Path){self.0.session.execute("file.saveAs",&json!({"path":path})).unwrap();}
+    fn m1_save(&mut self,_:&Context,path:&Path){
+        let s=&mut self.0.session;
+        let uid=s.doc().unwrap().uid;let previous=s.doc().unwrap().path.clone();
+        let occupied=path.with_file_name("occupied.designcraft");
+        std::fs::write(&occupied,b"existing bytes").unwrap();
+        // Native Save a Copy creates an explicitly self-contained copy. It must
+        // not mark the original document saved or retarget its live identity.
+        let stage=path.with_file_name("copy-stage");std::fs::create_dir(&stage).unwrap();
+        let source=stage.join("copy.designcraft");
+        s.execute("file.saveACopy",&json!({"path":source,"embedLinks":true})).unwrap();
+        let bytes=std::fs::read(&source).unwrap();
+        assert!(publish_fixture_bytes(Workspace::Design,&occupied,&bytes).is_err());
+        assert_eq!(std::fs::read(&occupied).unwrap(),b"existing bytes");
+        let copy=path.with_file_name("safe-copy.designcraft");
+        publish_fixture_bytes(Workspace::Design,&copy,&bytes).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(),bytes);
+        assert!(s.doc().unwrap().is_dirty());assert_eq!(s.doc().unwrap().uid,uid);assert_eq!(s.doc().unwrap().path,previous);
+        assert_eq!(s.execute("document.inspect",&json!({})).unwrap()["stories"],*self.1.as_ref().unwrap());
+        std::fs::remove_dir_all(stage).unwrap();
+        println!("MOSAIC_M24_DESIGN_SAFE_COPY_PASS");
+        // The ordinary native Save As remains fixture-only; no claim of
+        // atomic no-clobber Save As for Design's linked-document format.
+        s.execute("file.saveAs",&json!({"path":path})).unwrap();
+    }
     fn m1_open(&mut self,_:&Context,path:&Path){
         let s=&mut self.0.session;let i=s.active_index().unwrap();let uid=s.doc().unwrap().uid;
         let invalid=path.with_file_name("invalid.designcraft");std::fs::write(&invalid,b"invalid native design payload").unwrap();
