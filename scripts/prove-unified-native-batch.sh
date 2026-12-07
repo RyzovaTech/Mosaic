@@ -116,6 +116,10 @@ grep -Fx MOSAIC_M24_FILM_SAVE_AS_ROLLBACK_PASS "$scratch/m1.log"
 grep -Fx MOSAIC_M24_DESIGN_SAFE_COPY_PASS "$scratch/m1.log"
 echo MOSAIC_M24_NATIVE_DOCUMENT_GATE_PASS
 grep -Fx MOSAIC_M1_SEVEN_DOCUMENT_GATE_PASS "$scratch/m1.log"
+grep -Fx MOSAIC_M3_PROJECT_HOME_ROUNDTRIP_PASS "$scratch/m1.log"
+grep -Fx MOSAIC_M3_PORTABLE_PROJECT_PASS "$scratch/m1/host.log"
+grep -Fx MOSAIC_M3_NATIVE_ASSET_EXPORT_PASS "$scratch/m1/photocraft/peer.log"
+echo MOSAIC_M3_UNIVERSAL_PROJECT_GATE_PASS
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/m1.log"
 git diff --exit-code -- apps/photocraft apps/filmcraft apps/vectorcraft apps/effectcraft apps/lightcraft apps/designcraft apps/pdfcraft Cargo.lock
 timeout 1200s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/runtime" 2>&1 | tee "$scratch/result.log"

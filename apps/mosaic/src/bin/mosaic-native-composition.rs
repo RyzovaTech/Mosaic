@@ -10,6 +10,38 @@ use eframe::egui;
 use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest};
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use mosaic_core::native_ui::{parse_native_tabs,FocusOwner,focus_owner};
+use mosaic_core::{project_package::{Package,Entry,Availability,ProjectMode},universal_project::{NodeKind,AssetKind}};
+fn fixture_project(root:&Path)->std::io::Result<Package>{
+    let mut entries=Vec::new();
+    for (w,folder,name) in [
+        (Workspace::Photo,"photo","selected.pcraft"),(Workspace::Vector,"vector","selected.vectorcraft"),
+        (Workspace::Film,"film","selected.fcproj"),(Workspace::Effects,"effects","selected.ecproj"),
+        (Workspace::Light,"light","catalog"),(Workspace::Design,"design","selected.designcraft"),(Workspace::Pdf,"pdf","selected.pdf"),
+    ]{
+        let peer=root.join(slug(w));
+        if fs::read_to_string(peer.join("exit"))?!="clean\n"{return Err(std::io::Error::other("native close not acknowledged"));}
+        entries.push(Entry{kind:NodeKind::Document(w),title:format!("{} native document",w.name()),relative:format!("documents/{folder}/{name}"),source:peer.join(name)});
+    }
+    entries.push(Entry{kind:NodeKind::Asset(AssetKind::Raster),title:"Shared native artwork".into(),relative:"assets/shared.png".into(),source:root.join("photocraft/shared.png")});
+    let project=Package::create(&root.join("fixture-project"),1,"Universal native project",&entries,Some(0))?;
+    let portable=project.copy_portable(&root.join("portable-project"))?;
+    assert_eq!(project.project(),portable.project());
+    for n in portable.project().nodes(){assert_eq!(portable.availability(n.id()),Availability::Present);}
+    // The original package and source remain intact while a copied project's
+    // missing asset is reported. Restore only the synthetic copied PNG.
+    let asset=portable.assets(Some(AssetKind::Raster))[0];
+    let path=portable.root().join("assets/shared.png");let bytes=fs::read(&path)?;
+    fs::remove_file(&path)?;
+    assert_eq!(portable.availability(asset),Availability::Missing);
+    assert!(portable.copy_portable(&root.join("must-not-copy")).is_err());
+    assert!(!root.join("must-not-copy").exists());
+    fs::write(&path,bytes)?;
+    let reopened=Package::open(portable.root())?;
+    assert_eq!(reopened.project(),project.project());
+    assert_eq!(reopened.availability(asset),Availability::Present);
+    println!("MOSAIC_M3_PORTABLE_PROJECT_PASS");
+    Ok(reopened)
+}
 use std::{fs,path::{Path,PathBuf},process::{Child,Command,Stdio},time::{Duration,Instant}};
 use x11rb::{connection::Connection,protocol::xproto::*,rust_connection::RustConnection};
 
@@ -57,6 +89,7 @@ struct Host{
     chrome:Chrome,surfaces:SurfaceRegistry,attempts:Attempts,peers:Vec<Peer>,faults:Vec<(Workspace,String)>,chooser:bool,
     region:Region,focus_needed:bool,last_request:u64,pending:Option<Pending>,quitting:bool,
     saved:SessionManifest,restore_queue:Vec<Workspace>,restore_active:Option<Workspace>,restore_running:bool,
+    project_mode:ProjectMode,project_message:String,
 }
 impl Host{
     fn new(cc:&eframe::CreationContext<'_>,dir:PathBuf,bins:PathBuf)->Self{
@@ -85,7 +118,7 @@ impl Host{
             assert!(restore_active.is_some());
         }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new()}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -376,7 +409,40 @@ impl eframe::App for Host{
         }
         egui::CentralPanel::default().show(ctx,|ui|{
             self.region=Region::from_rect(ui.max_rect(),ppp);
-            if self.active().is_none(){ui.heading("Mosaic Home");ui.label("Open an original workspace to run the private native integration proof.");}
+            if self.active().is_none(){
+                ui.heading("Mosaic Home");
+                match &self.project_mode{
+                    ProjectMode::Standalone=>{
+                        ui.label("Standalone mode — open an original workspace without a project.");
+                    }
+                    ProjectMode::Project(p)=>{
+                        ui.heading(p.project().title());
+                        for w in Workspace::ALL{
+                            let count=p.documents(w).len();
+                            ui.label(format!("{}: {count} saved document(s)",w.name()));
+                        }
+                        ui.label(format!("Shared assets: {}",p.assets(None).len()));
+                        ui.label("Private saved project snapshot — production document opening is not enabled.");
+                        let r=ui.button("Return to standalone");record(&mut layout,"project_standalone",&r,ppp);
+                        if r.clicked(){self.project_mode=ProjectMode::Standalone;}
+                    }
+                }
+                if self.dir.join("m1-fixture").is_file()&&self.peers.is_empty()&&
+                    Workspace::ALL.iter().all(|w|self.dir.join(slug(*w)).join("exit").is_file())&&
+                    matches!(self.project_mode,ProjectMode::Standalone){
+                    let r=ui.button("Open saved fixture project");record(&mut layout,"project_open",&r,ppp);
+                    if r.clicked(){
+                        let result=if self.dir.join("portable-project/project.mosaic").is_file(){
+                            Package::open(&self.dir.join("portable-project"))
+                        }else{fixture_project(&self.dir)};
+                        match result{
+                            Ok(p)=>{self.project_mode=ProjectMode::Project(p);self.project_message="Saved native project opened".into();}
+                            Err(e)=>self.project_message=format!("Project unavailable: {e}"),
+                        }
+                    }
+                }
+                if !self.project_message.is_empty(){ui.label(&self.project_message);}
+            }
             else if let Some((w,message))=self.faults.iter().find(|(w,_)|Some(*w)==self.active()){
                 ui.heading("Workspace unavailable");ui.label(message);
                 let r=ui.button("Retry with fresh fixture");record(&mut layout,"retry",&r,ppp);
@@ -391,6 +457,11 @@ impl eframe::App for Host{
         // Do not issue any native requests until the close acknowledgement is consumed.
         if !self.pending.as_ref().is_some_and(|p|matches!(p.op.as_str(),"finish"|"crash"|"m1_finish")){self.sync_surfaces();}
         publish(&self.dir,"layout",&layout);self.write_status();
+        let project_status=match &self.project_mode{
+            ProjectMode::Standalone=>"standalone\n".to_owned(),
+            ProjectMode::Project(p)=>format!("project {} {}\n",p.project().nodes().count(),p.assets(None).len()),
+        };
+        publish(&self.dir,"project-status",&project_status);
         self.request(ctx);
         ctx.request_repaint_after(Duration::from_millis(40));
     }

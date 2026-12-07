@@ -233,6 +233,28 @@ def main():
                     require(marker in (base/engine/"peer.log").read_text().splitlines(),"missing native safety proof "+marker)
                     print(marker,flush=True)
                 print("MOSAIC_M1_NATIVE_DOCUMENT_PASS",engine,flush=True)
+            # Real Home buttons exercise explicit project/standalone mode.
+            require(read("project-status")=="standalone\n","standalone without project")
+            click("project_open")
+            wait(lambda:read("project-status")=="project 8 1\n","seven native documents plus shared asset")
+            package=base/"portable-project"
+            manifest=(package/"project.mosaic").read_text()
+            require(manifest.startswith("MOSAIC_PROJECT\t1\n"),"versioned project manifest")
+            require(sum(l.startswith("node\t") for l in manifest.splitlines())==8,"project node count")
+            for engine,folder,name in (
+                ("photocraft","photo","selected.pcraft"),("vectorcraft","vector","selected.vectorcraft"),
+                ("filmcraft","film","selected.fcproj"),("effectcraft","effects","selected.ecproj"),
+                ("designcraft","design","selected.designcraft"),("pdfcraft","pdf","selected.pdf"),
+            ):
+                require((package/"documents"/folder/name).read_bytes()==(base/engine/name).read_bytes(),"portable native bytes "+engine)
+            require((package/"documents/light/catalog/catalog.snap").read_bytes()==(base/"lightcraft/catalog/catalog.snap").read_bytes(),"portable catalog snapshot")
+            require((package/"assets/shared.png").read_bytes()==(base/"photocraft/shared.png").read_bytes(),"native shared asset bytes")
+            require(not (base/"must-not-copy").exists(),"missing asset prevented copy")
+            click("project_standalone")
+            wait(lambda:read("project-status")=="standalone\n","return to standalone")
+            click("project_open")
+            wait(lambda:read("project-status")=="project 8 1\n","reopen saved project manifest")
+            print("MOSAIC_M3_PROJECT_HOME_ROUNDTRIP_PASS",flush=True)
             require(ask("quit",allow_exit=True)==["quit"],"M1 host quit")
             require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","M1 clean host")
             print("MOSAIC_M1_SEVEN_DOCUMENT_GATE_PASS",flush=True)
