@@ -49,8 +49,31 @@ impl NativeEditor for Editor{
         self.0.session.execute("file.closeProject",json!({"force":false})).unwrap();
     }
     fn m1_edit(&mut self){self.edit();self.assert_edited();}
-    fn m1_save(&mut self,_:&Context,path:&Path){self.live_file(FileOperation::SaveNew,path).unwrap();self.assert_edited();}
-    fn m1_open(&mut self,_:&Context,path:&Path){self.live_file(FileOperation::ReopenSaved,path).unwrap();self.assert_edited();}
+    fn m1_save(&mut self,_:&Context,path:&Path){
+        use filmcraft_engine::Services;
+        let occupied=path.with_file_name("occupied.fcproj");std::fs::write(&occupied,b"existing bytes").unwrap();
+        let s=&mut self.0.session;let prior=s.path.clone();let revision=s.saved_revision;
+        // Native Save a Copy does not retarget or acknowledge the active project.
+        let original=std::sync::Arc::clone(&s.services);
+        s.services=std::sync::Arc::new(FixtureFilmWriter{original:std::sync::Arc::clone(&original),target:occupied.clone()});
+        let refused=s.execute("file.saveCopy",json!({"path":occupied}));
+        s.services=original;
+        assert!(refused.is_err());assert_eq!(std::fs::read(&occupied).unwrap(),b"existing bytes");
+        assert!(s.is_dirty());assert_eq!(s.path,prior);assert_eq!(s.saved_revision,revision);
+        self.assert_edited();
+        self.live_file(FileOperation::SaveNew,path).unwrap();self.assert_edited();
+        assert_eq!(self.0.session.path.as_deref(),path.to_str());assert!(!self.0.session.is_dirty());
+        println!("MOSAIC_M2_FILM_SAVE_ACK_PASS");
+    }
+    fn m1_open(&mut self,_:&Context,path:&Path){
+        let invalid=path.with_file_name("invalid.fcproj");std::fs::write(&invalid,b"invalid native film payload").unwrap();
+        let prior=self.0.session.path.clone();let revision=self.0.session.revision;
+        assert_eq!(self.live_file(FileOperation::ReopenSaved,&invalid),Err(FileFault::Native));
+        assert_eq!(self.0.session.path,prior);assert_eq!(self.0.session.revision,revision);
+        assert!(!self.0.session.is_dirty());self.assert_edited();
+        self.live_file(FileOperation::ReopenSaved,path).unwrap();self.assert_edited();
+        println!("MOSAIC_M2_NATIVE_OPEN_PRESERVED_PASS filmcraft");
+    }
     fn m1_close(&mut self){self.close_restored();}
     fn shutdown(&mut self){self.0.on_exit();}
 }
@@ -58,10 +81,26 @@ impl NativeEditor for Editor{
 impl LiveNativeDocument for Editor{
     fn dirty(&self)->bool{NativeEditor::dirty(self)}
     fn save_new(&mut self,path:&Path)->Result<(),FileFault>{
-        self.0.session.execute("file.saveAs",json!({"path":path})).map_err(|_|FileFault::Native)?;Ok(())
+        let s=&mut self.0.session;
+        let original=std::sync::Arc::clone(&s.services);
+        s.services=std::sync::Arc::new(FixtureFilmWriter{original:std::sync::Arc::clone(&original),target:path.into()});
+        let result=s.execute("file.saveAs",json!({"path":path}));
+        s.services=original;
+        result.map_err(|_|FileFault::Native)?;Ok(())
     }
     fn reopen_saved(&mut self,path:&Path)->Result<(),FileFault>{
-        self.0.session.execute("file.closeProject",json!({"force":false})).map_err(|_|FileFault::Native)?;
+        if self.0.session.is_dirty(){return Err(FileFault::Dirty);}
+        // Original file.open decodes before replacing the existing project.
         self.0.session.execute("file.open",json!({"path":path})).map_err(|_|FileFault::Native)?;Ok(())
+    }
+}
+
+struct FixtureFilmWriter{original:std::sync::Arc<dyn filmcraft_engine::Services>,target:PathBuf}
+impl filmcraft_engine::Services for FixtureFilmWriter{
+    fn read_file(&self,path:&str)->std::io::Result<Vec<u8>>{self.original.read_file(path)}
+    fn read_file_bounded(&self,path:&str,max:u64)->std::io::Result<Vec<u8>>{self.original.read_file_bounded(path,max)}
+    fn write_file(&self,path:&str,bytes:&[u8])->std::io::Result<()>{
+        if Path::new(path)!=self.target{return Err(std::io::Error::other("unexpected fixture save target"));}
+        publish_fixture_bytes(Workspace::Film,&self.target,bytes)
     }
 }

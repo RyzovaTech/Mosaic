@@ -40,14 +40,45 @@ impl NativeEditor for Editor{
     }
     fn m1_save(&mut self,_:&Context,path:&Path){
         let s=&mut self.0.session;
-        s.execute("document.save",&json!({"path":path})).unwrap();
+        let uid=s.doc().unwrap().uid;let previous=s.doc().unwrap().path.clone();
+        let occupied=path.with_file_name("occupied.vectorcraft");
+        std::fs::write(&occupied,b"existing bytes").unwrap();
+        assert!(save_native(s,&occupied).is_err());
+        assert_eq!(std::fs::read(&occupied).unwrap(),b"existing bytes");
+        assert!(s.doc().unwrap().is_dirty());assert_eq!(s.doc().unwrap().uid,uid);
+        assert_eq!(s.doc().unwrap().path,previous);
         assert_eq!(s.execute("document.serialize",&json!({"format":"png","scale":0.25})).unwrap(),*self.1.as_ref().unwrap());
+        save_native(s,path).unwrap();assert!(!s.doc().unwrap().is_dirty());
+        assert_eq!(s.doc().unwrap().uid,uid);assert_eq!(s.doc().unwrap().path.as_deref(),path.to_str());
+        assert_eq!(s.execute("document.serialize",&json!({"format":"png","scale":0.25})).unwrap(),*self.1.as_ref().unwrap());
+        println!("MOSAIC_M2_VECTOR_SAVE_ACK_PASS");
     }
     fn m1_open(&mut self,_:&Context,path:&Path){
-        let s=&mut self.0.session;s.execute("file.close",&json!({})).unwrap();
-        s.execute("document.open",&json!({"path":path})).unwrap();
+        let s=&mut self.0.session;let old=s.active_index().unwrap();let uid=s.doc().unwrap().uid;
+        let invalid=path.with_file_name("invalid.vectorcraft");std::fs::write(&invalid,b"invalid native vector payload").unwrap();
+        assert!(s.execute("document.open",&json!({"path":invalid})).is_err());
+        assert_eq!(s.documents().len(),1);assert_eq!(s.doc().unwrap().uid,uid);assert!(!s.doc().unwrap().is_dirty());
         assert_eq!(s.execute("document.serialize",&json!({"format":"png","scale":0.25})).unwrap(),*self.1.as_ref().unwrap());
+        s.execute("document.open",&json!({"path":path})).unwrap();
+        assert_eq!(s.documents().len(),2);assert_ne!(s.doc().unwrap().uid,uid);
+        assert_eq!(s.execute("document.serialize",&json!({"format":"png","scale":0.25})).unwrap(),*self.1.as_ref().unwrap());
+        assert!(s.close_document(old));assert_eq!(s.documents().len(),1);
+        println!("MOSAIC_M2_NATIVE_OPEN_PRESERVED_PASS vectorcraft");
     }
     fn m1_close(&mut self){self.0.session.execute("file.close",&json!({})).unwrap();assert!(self.0.session.documents().is_empty());}
     fn shutdown(&mut self){let _=self.0.close_decision();}
+}
+
+fn save_native(s:&mut vectorcraft_engine::Session,path:&Path)->vectorcraft_engine::Result<()>{
+    use vectorcraft_engine::{EngineError,cmd::fileio::{save_plan,save_job,SaveMode}};
+    let name=path.to_str().ok_or_else(||EngineError::Other("invalid native path".into()))?;
+    let plan=save_plan(s,SaveMode::SaveAs,&json!({"path":name,"format":"vectorcraft"}))?;
+    let uid=s.doc()?.uid;let job=save_job(s,plan)?;
+    // Refuse companion-file output before writing ANY bytes. The native
+    // writer calculates filenames relative to the real destination.
+    let result=job.write_unless(|paths| {
+        if paths.len()==1&&paths[0]==name{None}else{Some(json!({"mosaic_refused":true}))}
+    },|p,bytes|publish_fixture_bytes(Workspace::Vector,Path::new(p),bytes).map_err(|e|EngineError::Other(e.to_string())))?;
+    if result.get("mosaic_refused").is_some(){return Err(EngineError::Other("multi-file publication unsupported".into()));}
+    job.complete(s,uid);Ok(())
 }

@@ -102,6 +102,13 @@ for marker in MOSAIC_M2_PHOTO_SAVE_ACK_PASS MOSAIC_M2_PHOTO_FAILED_OPEN_PRESERVE
   grep -Fx "$marker" "$scratch/m1.log"
 done
 echo MOSAIC_M2_PHOTO_TRANSACTION_GATE_PASS
+for engine in vectorcraft filmcraft effectcraft lightcraft designcraft pdfcraft; do
+  grep -Fx "MOSAIC_M2_NATIVE_OPEN_PRESERVED_PASS $engine" "$scratch/m1.log"
+done
+for engine in VECTOR FILM EFFECT PDF; do
+  grep -Fx "MOSAIC_M2_${engine}_SAVE_ACK_PASS" "$scratch/m1.log"
+done
+echo MOSAIC_M2_REMAINING_NATIVE_TRANSACTION_GATE_PASS
 grep -Fx MOSAIC_M1_SEVEN_DOCUMENT_GATE_PASS "$scratch/m1.log"
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/m1.log"
 git diff --exit-code -- apps/photocraft apps/filmcraft apps/vectorcraft apps/effectcraft apps/lightcraft apps/designcraft apps/pdfcraft Cargo.lock

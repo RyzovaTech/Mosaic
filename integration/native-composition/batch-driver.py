@@ -213,6 +213,14 @@ def main():
                     for marker in ("MOSAIC_M2_PHOTO_SAVE_ACK_PASS","MOSAIC_M2_PHOTO_FAILED_OPEN_PRESERVED_PASS","MOSAIC_M2_PHOTO_TWO_NATIVE_DOCUMENTS_PASS"):
                         require(marker in log_lines,"missing native Photo transaction proof "+marker)
                         print(marker,flush=True)
+                if engine!="photocraft":
+                    log_lines=(base/engine/"peer.log").read_text().splitlines()
+                    markers=["MOSAIC_M2_NATIVE_OPEN_PRESERVED_PASS "+engine]
+                    save_markers={"vectorcraft":"VECTOR","filmcraft":"FILM","effectcraft":"EFFECT","pdfcraft":"PDF"}
+                    if engine in save_markers:markers.append("MOSAIC_M2_"+save_markers[engine]+"_SAVE_ACK_PASS")
+                    for marker in markers:
+                        require(marker in log_lines,"missing native transaction proof "+marker)
+                        print(marker,flush=True)
                 print("MOSAIC_M1_NATIVE_DOCUMENT_PASS",engine,flush=True)
             require(ask("quit",allow_exit=True)==["quit"],"M1 host quit")
             require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","M1 clean host")
