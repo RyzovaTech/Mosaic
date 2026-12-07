@@ -1,7 +1,7 @@
-name: R12 seven workspace Rust shell experiment
+name: Mosaic full native integration
 on:
   push:
-    branches: [phase-r12/unified-native-batch, phase-r12/photo-film-native-commands, phase-r12/photo-film-pointer-menus, phase-r13/native-lifecycle, phase-r13/documents-and-restoration, phase-r12/photo-film-restart, phase-m1/seven-native-documents, phase-m2/native-document-services, phase-m2/native-photo-transactions, phase-m2/all-native-transactions, phase-m2/native-ui-routing, phase-m3/universal-projects]
+    branches: [phase-r12/unified-native-batch, phase-r12/photo-film-native-commands, phase-r12/photo-film-pointer-menus, phase-r13/native-lifecycle, phase-r13/documents-and-restoration, phase-r12/photo-film-restart, phase-m1/seven-native-documents, phase-m2/native-document-services, phase-m2/native-photo-transactions, phase-m2/all-native-transactions, phase-m2/native-ui-routing, phase-m3/universal-projects, phase-m4/universal-live-linking]
   workflow_dispatch:
 permissions:
   contents: read

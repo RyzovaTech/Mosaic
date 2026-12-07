@@ -64,6 +64,26 @@ impl NativeEditor for Editor{
         self.assert_edited();assert!(!NativeEditor::dirty(self));
         self.app.session.execute("file.close",json!({})).unwrap();
     }
+    fn link_edit(&mut self){
+        let previous=self.pixels();
+        self.app.run("edit.fill",json!({"color":"#bb4422"})).unwrap();
+        let after=self.pixels();assert_ne!(previous,after);
+        self.expected=Some(after);self.before=Some(previous);
+        assert!(NativeEditor::dirty(self));
+    }
+    fn link_publish(&mut self,dir:&Path,revision:u64){
+        assert!(matches!(revision,1|2));
+        self.assert_edited();
+        self.live_file(FileOperation::SaveNew,&dir.join(format!("source-{revision}.pcraft"))).unwrap();
+        let state=self.app.session.active().unwrap();
+        let bytes=photocraft_io::export(&state.doc,"artwork.png",&Default::default()).unwrap().bytes;
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n")&&bytes.len()<=1024*1024);
+        let package=dir.parent().unwrap().join("linked-assets");
+        let folder=package.join(format!("revision-{revision}"));
+        std::fs::create_dir_all(&package).unwrap();std::fs::create_dir(&folder).unwrap();
+        publish_fixture_bytes(Workspace::Photo,&folder.join("artwork.png"),&bytes).unwrap();
+        assert!(!NativeEditor::dirty(self));
+    }
     fn live_file(&mut self,op:FileOperation,path:&Path)->Result<(),FileFault>{document_service::execute(self,op,path)}
     fn close_restored(&mut self){
         self.assert_edited();assert!(!NativeEditor::dirty(self));

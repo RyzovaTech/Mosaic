@@ -200,6 +200,15 @@ impl UniversalProject{
         self.links.insert(id,Link{id,source,target,mode,format,applied});
         self.next_id=next;self.epoch=epoch;Ok(id)
     }
+    /// Freeze the last acknowledged destination content, not an unapplied source
+    /// revision. Caller must retain its representation and native target bytes.
+    pub fn freeze_link(&mut self,id:LinkId)->Result<()>{
+        let l=self.links.get(&id).ok_or(Fault::Missing)?;
+        if l.mode==LinkMode::Snapshot{return Ok(());}
+        if l.applied==0{return Err(Fault::Blocked);}
+        let epoch=self.next_epoch()?;
+        self.links.get_mut(&id).unwrap().mode=LinkMode::Snapshot;self.epoch=epoch;Ok(())
+    }
     pub fn unlink(&mut self,id:LinkId)->Result<()>{
         if !self.links.contains_key(&id){return Err(Fault::Missing);}
         let epoch=self.next_epoch()?;self.links.remove(&id);self.epoch=epoch;Ok(())
