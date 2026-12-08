@@ -19,6 +19,7 @@ pub mod native_sessions;
 pub mod native_ui;
 pub mod project_package;
 pub mod live_linking;
+pub mod link_navigator;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocumentId(u64);

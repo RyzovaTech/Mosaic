@@ -11,6 +11,7 @@ use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRe
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use mosaic_core::native_ui::{parse_native_tabs,FocusOwner,focus_owner};
 use mosaic_core::{live_linking::{Coordinator,Ticket,Completion,Fault as LinkFault},universal_project::{UniversalProject,NodeId,LinkId,LinkMode,Representation}};
+use mosaic_core::link_navigator::{Navigator,Route,ConnectionView,Direction,route_status};
 struct LinkFixture{coordinator:Coordinator,photo:NodeId,film:NodeId,link:LinkId,inflight:Option<Ticket>,blocked:bool}
 
 use mosaic_core::{project_package::{Package,Entry,Availability,ProjectMode},universal_project::{NodeKind,AssetKind}};
@@ -93,7 +94,7 @@ struct Host{
     region:Region,focus_needed:bool,last_request:u64,pending:Option<Pending>,quitting:bool,
     saved:SessionManifest,restore_queue:Vec<Workspace>,restore_active:Option<Workspace>,restore_running:bool,
     project_mode:ProjectMode,project_message:String,
-    link:Option<LinkFixture>,
+    link:Option<LinkFixture>,navigator:Option<Navigator>,
 }
 impl Host{
     fn new(cc:&eframe::CreationContext<'_>,dir:PathBuf,bins:PathBuf)->Self{
@@ -122,7 +123,7 @@ impl Host{
             assert!(restore_active.is_some());
         }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -206,7 +207,7 @@ impl Host{
         }
         for (i,message) in lost.into_iter().rev(){self.lose(i,message);}
     }
-    fn set_page(&mut self,page:Page){self.chrome.focus(page).unwrap();self.chooser=false;self.focus_needed=true;}
+    fn set_page(&mut self,page:Page){self.chrome.focus(page).unwrap();self.chooser=false;self.navigator=None;self.focus_needed=true;}
     fn poll_attach(&mut self){
         let active=self.active();
         for p in &mut self.peers{
@@ -237,7 +238,7 @@ impl Host{
         }
     }
     fn sync_surfaces(&mut self){
-        let active=self.active();
+        let active=self.active();let navigator_open=self.navigator.is_some();
         let mut focused=None;let mut native_focus=None;
         for p in &mut self.peers{
             let Some(xid)=p.xid else{continue};
@@ -247,7 +248,7 @@ impl Host{
                 self.surfaces.resize(p.id.unwrap(),self.region.extent()).unwrap();
                 p.region=Some(self.region);
             }
-            let visible=active==Some(p.w);
+            let visible=!navigator_open&&active==Some(p.w);
             if visible&&!p.mapped{
                 self.conn.map_window(p.slot).unwrap().check().unwrap();self.conn.map_window(xid).unwrap().check().unwrap();p.mapped=true;
             }else if !visible&&p.mapped{
@@ -258,7 +259,7 @@ impl Host{
         self.surfaces.focus(focused).unwrap();
         if self.focus_needed{
             let blocked=active.is_none()||self.faults.iter().any(|(w,_)|Some(*w)==active);
-            match focus_owner(active,self.chooser,blocked,native_focus.is_some()){
+            match focus_owner(active,self.chooser||navigator_open,blocked,native_focus.is_some()){
                 FocusOwner::Chrome=>{
                     self.conn.set_input_focus(InputFocus::PARENT,self.window,x11rb::CURRENT_TIME).unwrap().check().unwrap();self.focus_needed=false;
                 }
@@ -281,7 +282,7 @@ impl Host{
     // Only explicit private fixture publication can create this connection.
     // Native target updates are admitted on activation, never broadcast.
     fn link_step(&mut self){
-        if self.pending.is_some()||self.chooser||self.active()!=Some(Workspace::Film){return;}
+        if self.pending.is_some()||self.chooser||self.navigator.is_some()||self.active()!=Some(Workspace::Film){return;}
         let Some(l)=self.link.as_mut() else{return};
         if l.blocked||l.inflight.is_some()||l.coordinator.unknown(){return;}
         let revision=l.coordinator.graph().node(l.photo).unwrap().revision();
@@ -305,6 +306,23 @@ impl Host{
             Ok(None)=>{},
             Err(_)=>{l.blocked=true;publish(&self.dir,"link-state","blocked\n");}
         }
+    }
+    fn connection_view(&self)->Option<ConnectionView>{
+        let l=self.link.as_ref()?;
+        let link=l.coordinator.graph().link(l.link);
+        let state=bounded(&self.dir,"link-state",64).unwrap_or_default();
+        Some(ConnectionView{exists:link.is_some(),snapshot:link.is_some_and(|v|v.mode()==LinkMode::Snapshot),
+            applied:link.map_or(0,|v|v.applied_revision()),source_revision:l.coordinator.graph().node(l.photo).unwrap().revision(),
+            enabled:l.coordinator.enabled(),paused:l.coordinator.paused(l.link),missing:state.trim()=="missing",
+            conflict:l.blocked&&state.trim()!="unknown",unknown:l.coordinator.unknown()||state.trim()=="unknown",busy:self.pending.is_some()})
+    }
+    fn can_publish_artwork(&self)->bool{
+        self.active()==Some(Workspace::Photo)&&self.pending.is_none()&&
+        self.peers.iter().any(|p|p.w==Workspace::Photo&&p.ready)&&
+        self.peers.iter().any(|p|p.w==Workspace::Film&&p.ready)&&
+        self.dir.join("filmcraft/live-save.fcproj").is_file()&&
+        self.link.as_ref().is_none_or(|l|!l.blocked&&l.coordinator.graph().link(l.link).is_some_and(|v|v.mode()==LinkMode::Live)&&
+            l.coordinator.graph().node(l.photo).unwrap().revision()==1&&l.coordinator.graph().export_ready(l.film).unwrap())
     }
     fn link_published(&mut self,revision:u64){
         assert!(self.dir.join("link-fixture").is_file());
@@ -340,7 +358,7 @@ impl Host{
         println!("MOSAIC_NATIVE_LINK_REVISION_PASS {revision}");
     }
     fn request(&mut self,ctx:&egui::Context){
-        if self.pending.is_some(){return;}
+        if self.pending.is_some()||self.navigator.is_some(){return;}
         let Some(req)=bounded(&self.dir,"request",64) else{return};
         let (seq,op)=parse_request(&req);
         if seq==self.last_request{return;}
@@ -458,7 +476,7 @@ impl eframe::App for Host{
                 }
                 let r=ui.add_enabled(self.peers.len()<Workspace::ALL.len()&&self.pending.is_none(),egui::Button::new("+ Workspace"));record(&mut layout,"plus",&r,ppp);
                 if r.clicked(){
-                    self.chooser=!self.chooser;
+                    self.chooser=!self.chooser;self.navigator=None;
                     // The host owns chooser input while it is visible. Do not
                     // let the currently selected peer retain keyboard focus.
                     self.focus_needed=true;
@@ -466,28 +484,23 @@ impl eframe::App for Host{
                 ui.label("Native composition • private fixture");
             });
             if self.dir.join("link-fixture").is_file(){
-                let available=self.active()==Some(Workspace::Photo)&&self.pending.is_none()&&self.peers.iter().any(|p|p.w==Workspace::Photo&&p.ready)&&
-                    self.link.as_ref().is_none_or(|l|!l.blocked&&l.coordinator.graph().node(l.photo).unwrap().revision()==1&&l.coordinator.graph().export_ready(l.film).unwrap());
+                let available=self.can_publish_artwork()&&self.navigator.is_none();
                 ui.horizontal_wrapped(|ui|{
-                    let r=ui.add_enabled(available,egui::Button::new("Publish artwork"));record(&mut layout,"publish_artwork",&r,ppp);
+                    let r=ui.add_enabled(self.pending.is_none(),egui::Button::new("Links"));record(&mut layout,"link_navigator",&r,ppp);
+                    if r.clicked(){
+                        self.navigator=if self.navigator.is_some(){None}else{Some(Navigator::new(self.active().unwrap_or(Workspace::Photo)))};
+                        self.chooser=false;self.focus_needed=true;
+                    }
+                    let r=ui.add_enabled(available,egui::Button::new(if self.link.is_none(){"Link to Film"}else{"Publish changes"}));record(&mut layout,"publish_artwork",&r,ppp);
                     if r.clicked(){chrome_publish=Some(if self.link.is_none(){1}else{2});}
                     if let Some(l)=self.link.as_mut(){
                         let idle=self.pending.is_none()&&!l.blocked&&!l.coordinator.unknown();
                         let enabled=l.coordinator.enabled();
                         let r=ui.add_enabled(idle,egui::Button::new(if enabled{"Live ON"}else{"Live OFF"}));record(&mut layout,"link_toggle",&r,ppp);
                         if r.clicked(){l.coordinator.set_enabled(!enabled).unwrap();}
-                        if let Some(link)=l.coordinator.graph().link(l.link){
-                            let live=link.mode()==LinkMode::Live;let applied=link.applied_revision();
-                            let paused=l.coordinator.paused(l.link);
-                            let r=ui.add_enabled(idle&&live,egui::Button::new(if paused{"Resume link"}else{"Pause link"}));record(&mut layout,"link_pause",&r,ppp);
-                            if r.clicked(){l.coordinator.set_paused(l.link,!paused).unwrap();}
-                            let r=ui.add_enabled(idle&&live&&applied>0,egui::Button::new("Snapshot"));record(&mut layout,"link_snapshot",&r,ppp);
-                            if r.clicked(){l.coordinator.freeze(l.link).unwrap();publish(&self.dir,"link-state","snapshot\n");}
-                            let r=ui.add_enabled(idle&&applied>0,egui::Button::new("Make independent"));record(&mut layout,"link_independent",&r,ppp);
-                            if r.clicked(){l.coordinator.independent(l.link).unwrap();publish(&self.dir,"link-state","independent\n");}
-                        }
                         publish(&self.dir,"link-policy",&format!("{} {}\n",u8::from(l.coordinator.enabled()),u8::from(l.coordinator.paused(l.link))));
                     }
+                    if let Some(v)=self.connection_view(){ui.label(v.status().label());}
                 });
             }
             // Original document tabs stay in the original editor. A compact
@@ -512,9 +525,67 @@ impl eframe::App for Host{
             if let Some(page)=page{self.set_page(page);}
             if let Some(w)=open.take(){self.open(w);self.chooser=false;}
         }
+        if self.navigator.is_some()&&ctx.input(|i|i.key_pressed(egui::Key::Escape)){
+            self.navigator=None;self.focus_needed=true;
+        }
         egui::CentralPanel::default().show(ctx,|ui|{
             self.region=Region::from_rect(ui.max_rect(),ppp);
-            if self.active().is_none(){
+            if let Some(mut nav)=self.navigator.take(){
+                let view=self.connection_view();
+                let mut close=false;
+                ui.horizontal(|ui|{
+                    ui.heading("Live Link Navigator");
+                    let r=ui.button("Back to editor");record(&mut layout,"navigator_back",&r,ppp);
+                    close=r.clicked();
+                });
+                ui.label("Choose a source and destination. Unsupported routes cannot create a connection.");
+                ui.label("Arrow keys: select route. Escape: return. Right-click connection: options.");
+                for (key,direction) in [(egui::Key::ArrowLeft,Direction::Left),(egui::Key::ArrowRight,Direction::Right),(egui::Key::ArrowUp,Direction::Up),(egui::Key::ArrowDown,Direction::Down)]{
+                    if ctx.input(|i|i.key_pressed(key)){nav.step(direction);}
+                }
+                egui::Grid::new("live_route_matrix").spacing([6.0,5.0]).show(ui,|ui|{
+                    ui.label("From / To");
+                    for w in Workspace::ALL{ui.label(w.name());}ui.end_row();
+                    for source in Workspace::ALL{
+                        ui.label(source.name());
+                        for target in Workspace::ALL{
+                            let route=Route{source,target};let status=route_status(route,view);
+                            let r=ui.add_sized([66.,30.],egui::Button::new(status.symbol()).selected(nav.selected==route));
+                            record(&mut layout,&format!("route_{}_{}",slug(source),slug(target)),&r,ppp);
+                            let clicked=r.clicked();let secondary=r.secondary_clicked();
+                            r.on_hover_text(format!("{} to {}: {}",source.name(),target.name(),status.label()));
+                            if clicked||secondary{nav.select(route);nav.context_open=secondary&&route.candidate()&&view.is_some_and(|v|v.exists);}
+                        }
+                        ui.end_row();
+                    }
+                });
+                ui.separator();
+                let status=route_status(nav.selected,view);
+                ui.heading(format!("{} → {}",nav.selected.source.name(),nav.selected.target.name()));
+                ui.label(status.label());
+                if nav.selected.candidate(){
+                    if self.link.is_none(){
+                        let r=ui.add_enabled(self.can_publish_artwork(),egui::Button::new("Link artwork to Film"));record(&mut layout,"navigator_connect",&r,ppp);
+                        if r.clicked(){chrome_publish=Some(1);close=true;}
+                        ui.label("Use the saved Film destination and current Photo artwork.");
+                    }else if let Some(v)=view{
+                        let r=ui.add_enabled(v.exists,egui::Button::new("Artwork → Film • Connection options"));
+                        record(&mut layout,"connection_row",&r,ppp);
+                        if r.clicked()||r.secondary_clicked(){nav.context_open=!nav.context_open;}
+                        if nav.context_open{
+                            if let Some(l)=self.link.as_mut(){
+                                let r=ui.add_enabled(v.can_pause(),egui::Button::new(if v.paused{"Resume link"}else{"Pause link"}));record(&mut layout,"link_pause",&r,ppp);
+                                if r.clicked(){l.coordinator.set_paused(l.link,!v.paused).unwrap();nav.context_open=false;}
+                                let r=ui.add_enabled(v.can_freeze(),egui::Button::new("Keep snapshot"));record(&mut layout,"link_snapshot",&r,ppp);
+                                if r.clicked(){l.coordinator.freeze(l.link).unwrap();publish(&self.dir,"link-state","snapshot\n");nav.context_open=false;}
+                                let r=ui.add_enabled(v.can_independent(),egui::Button::new("Make independent"));record(&mut layout,"link_independent",&r,ppp);
+                                if r.clicked(){l.coordinator.independent(l.link).unwrap();publish(&self.dir,"link-state","independent\n");nav.context_open=false;}
+                            }
+                        }
+                    }
+                }else{ui.label("Select an available route to create a connection.");}
+                if close{self.focus_needed=true;}else{self.navigator=Some(nav);}
+            }else if self.active().is_none(){
                 ui.heading("Mosaic Home");
                 match &self.project_mode{
                     ProjectMode::Standalone=>{
@@ -562,6 +633,13 @@ impl eframe::App for Host{
         // Do not issue any native requests until the close acknowledgement is consumed.
         if !self.pending.as_ref().is_some_and(|p|matches!(p.op.as_str(),"finish"|"crash"|"m1_finish")){self.sync_surfaces();}
         publish(&self.dir,"layout",&layout);self.write_status();
+        if self.dir.join("link-fixture").is_file(){
+            let nav_status=match self.navigator{
+                Some(n)=>format!("open {} {} {} {}\n",slug(n.selected.source),slug(n.selected.target),u8::from(n.context_open),route_status(n.selected,self.connection_view()).label()),
+                None=>"closed\n".into(),
+            };
+            publish(&self.dir,"navigator-status",&nav_status);
+        }
         let project_status=match &self.project_mode{
             ProjectMode::Standalone=>"standalone\n".to_owned(),
             ProjectMode::Project(p)=>format!("project {} {}\n",p.project().nodes().count(),p.assets(None).len()),
@@ -569,7 +647,7 @@ impl eframe::App for Host{
         publish(&self.dir,"project-status",&project_status);
         self.request(ctx);
         if let Some(revision)=chrome_publish{
-            if self.pending.is_none(){
+            if self.navigator.is_none()&&self.can_publish_artwork(){
                 let p=self.peers.iter_mut().find(|p|p.w==Workspace::Photo&&p.ready).unwrap();
                 p.seq+=1;let op=format!("link_publish_{revision}");
                 publish(&p.dir,"request",&format!("{} {op}\n",p.seq));

@@ -64,6 +64,9 @@ grep -Fx MOSAIC_M4_PAUSE_MISSING_RECOVERY_PASS "$scratch/native-link.log"
 grep -Fx MOSAIC_M4_SNAPSHOT_INDEPENDENT_PASS "$scratch/native-link.log"
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/native-link.log"
 echo MOSAIC_M4_NATIVE_LINK_GATE_PASS
+grep -Fx MOSAIC_M5_NAVIGATOR_ROUTE_FOCUS_PASS "$scratch/native-link.log"
+grep -Fx MOSAIC_M5_CONTEXT_STATUS_PASS "$scratch/native-link.log"
+echo MOSAIC_M5_NATIVE_INTERACTION_GATE_PASS
 for engine in vectorcraft effectcraft lightcraft designcraft pdfcraft; do
   build_or_stage "$engine" "$scratch/bins/$engine"
   echo "MOSAIC_R12_LOCKED_PEER_BUILD_PASS $engine"
