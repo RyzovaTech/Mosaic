@@ -21,6 +21,7 @@ pub mod project_package;
 pub mod live_linking;
 pub mod link_navigator;
 pub mod shelf;
+pub mod split_view;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DocumentId(u64);

@@ -394,8 +394,72 @@ def main():
             wait(lambda:read("navigator-status")=="open photocraft filmcraft 0 Missing source\n","visible missing source status")
             close_navigator()
             require(not (base/"filmcraft/linked-2.fcproj").exists(),"missing source never applied")
+            # Both original child windows must be mapped in the same root with
+            # disjoint geometry and a single native keyboard owner.
+            def split_geometry(axis,active):
+                name,peers=status()
+                require(name==active and set(peers)=={"filmcraft","photocraft"},"split native identities")
+                require([w.id for w in root.query_tree().children if w.get_attributes().map_state==X.IsViewable]==[host.id],"one native top-level window")
+                rects=[]
+                for engine in ("filmcraft","photocraft"):
+                    xid,slot,ready=peers[engine]
+                    child=d.create_resource_object("window",xid);parent=d.create_resource_object("window",slot)
+                    require(ready and child.get_attributes().map_state==X.IsViewable and parent.get_attributes().map_state==X.IsViewable,"both native editors visible")
+                    require(child.query_tree().parent.id==slot and parent.query_tree().parent.id==host.id,"split retains native parenting")
+                    g=parent.get_geometry();c=child.get_geometry()
+                    require(c.x==0 and c.y==0 and c.width==g.width and c.height==g.height,"native child matches allocated pane")
+                    rects.append((g.x,g.y,g.width,g.height))
+                a,b=rects
+                if axis=="horizontal":
+                    require(a[0]+a[2]<b[0] and a[1]==b[1] and a[3]==b[3],"disjoint side-by-side native panes")
+                else:
+                    require(a[1]+a[3]<b[1] and a[0]==b[0] and a[2]==b[2],"disjoint stacked native panes")
+                require(d.get_input_focus().focus.id==peers[active][0],"single native keyboard focus")
+                return rects
+            click("split_with_photocraft")
+            wait(lambda:read("split-status")=="horizontal filmcraft photocraft 50 filmcraft\n","native split admitted")
+            first_rects=split_geometry("horizontal","filmcraft")
+            # Exercise a real drag on the host-owned gap. Synchronize on the
+            # actual mouse-down frame and resulting share, not on a guessed sleep.
+            x,y=wait(lambda:layout_position("split_divider"),"split divider")
+            g=host.get_geometry()
+            before=wait(chrome_frame,"divider input frame")
+            xtest.fake_input(d,X.MotionNotify,x=g.x+x,y=g.y+y);d.sync()
+            wait(lambda:(f:=chrome_frame()) and f[0]>before[0] and abs(f[1]-x)<=1 and abs(f[2]-y)<=1,"divider hover")
+            xtest.fake_input(d,X.ButtonPress,1);d.sync()
+            try:
+                wait(lambda:(f:=chrome_frame()) and f[3]==1,"divider press")
+                xtest.fake_input(d,X.MotionNotify,x=g.x+x+110,y=g.y+y);d.sync()
+                wait(lambda:read("split-status").startswith("horizontal filmcraft photocraft ") and read("split-status").split()[3]!="50","divider drag changed split")
+            finally:
+                xtest.fake_input(d,X.ButtonRelease,1);d.sync()
+            wait(lambda:(f:=chrome_frame()) and f[3]==0,"divider release")
+            resized=split_geometry("horizontal","filmcraft")
+            require(resized[0][2]>first_rects[0][2] and resized[1][2]<first_rects[1][2],"actual child windows resized")
+            # Switch focus with pane headers, exercise actual pointer and key
+            # delivery, and check the other native peer did not receive the key.
+            film_keys=int(ask("state")[3])
+            click("split_second");wait(lambda:read("split-status").endswith(" photocraft\n"),"focus Photo pane")
+            split_geometry("horizontal","photocraft")
+            photo_state=ask("state")
+            xid,slot,_=status()[1]["photocraft"];g=host.get_geometry();p=d.create_resource_object("window",slot).get_geometry()
+            xtest.fake_input(d,X.MotionNotify,x=g.x+p.x+p.width//2,y=g.y+p.y+p.height//2);d.sync()
+            wait(lambda:int(ask("state")[2])>int(photo_state[2]),"native split pointer delivered")
+            chord("Escape");wait(lambda:int(ask("state")[3])>int(photo_state[3]),"native split keyboard delivered")
+            click("split_first");wait(lambda:read("split-status").endswith(" filmcraft\n"),"focus Film pane")
+            require(int(ask("state")[3])==film_keys,"inactive Film did not receive Photo key")
+            click("split_vertical");wait(lambda:read("split-status").startswith("vertical "),"stacked split")
+            split_geometry("vertical","filmcraft")
+            click("split_horizontal");wait(lambda:read("split-status").startswith("horizontal "),"side-by-side restored")
+            split_geometry("horizontal","filmcraft")
+            print("MOSAIC_M7_NATIVE_SPLIT_GEOMETRY_FOCUS_PASS",flush=True)
             held.rename(png)
-            wait(lambda:read("link-state")=="current 2\n","automatic native Film relink",seconds=90)
+            wait(lambda:read("link-state")=="current 2\n","automatic native Film relink in split",seconds=90)
+            split_geometry("horizontal","filmcraft")
+            require(ask("state")[-2:]==["0","1"],"native split destination acknowledged clean")
+            click("split_close");wait(lambda:read("split-status")=="single\n","return to single workspace")
+            topology("filmcraft")
+            print("MOSAIC_M7_SPLIT_LINK_AND_RETURN_PASS",flush=True)
             print("MOSAIC_M4_PAUSE_MISSING_RECOVERY_PASS",flush=True)
             second=compare_revision(2)
             require(sum(abs(a-b) for a,b in zip(first,second))/len(first)>20,"linked rendered artwork did not change")
