@@ -66,19 +66,41 @@ def main():
         for line in read("layout").splitlines():
             key,x,y=line.split()
             if key==name:return int(x),int(y)
+    def chrome_frame():
+        fields=read("chrome-input-frame").split()
+        return tuple(map(int,fields)) if len(fields)==5 else None
     def click(name,button=1):
-        # Deliver distinct motion/down/up events to the real native chrome. The
-        # peer may own X11 keyboard focus; the pointer must still hit the host.
-        x,y=wait(lambda:layout_position(name),name)
-        g=host.get_geometry()
+        # Observe a stable layout on successive actual host frames. XSync
+        # only synchronizes with the server, not egui's event processing.
+        require(button in (1,3),"unsupported chrome test mouse button")
+        pos=wait(lambda:layout_position(name),name)
+        initial=wait(chrome_frame,"first chrome input frame")
+        def stable():
+            frame=chrome_frame()
+            return frame if frame and frame[0]>initial[0] and layout_position(name)==pos else None
+        settled=wait(stable,"stable chrome layout "+name,seconds=10)
+        x,y=pos;g=host.get_geometry()
         xtest.fake_input(d,X.MotionNotify,x=g.x+x,y=g.y+y);d.sync()
-        time.sleep(.12)
+        def moved():
+            frame=chrome_frame()
+            return frame if frame and frame[0]>settled[0] and abs(frame[1]-x)<=1 and abs(frame[2]-y)<=1 and frame[3:]==(0,0) else None
+        hover=wait(moved,"egui pointer movement "+name,seconds=10)
         hit=host.query_pointer()
-        require(hit.same_screen and hit.child==X.NONE and abs(hit.win_x-x)<=1 and abs(hit.win_y-y)<=1,
+        require(hit.same_screen and hit.child==X.NONE and abs(hit.win_x-x)<=1 and abs(hit.win_y-y)<=1 and layout_position(name)==pos,
                 f"chrome pointer target {name}: child={hit.child} xy={hit.win_x},{hit.win_y} expected={x},{y}")
+        index=3 if button==1 else 4
         xtest.fake_input(d,X.ButtonPress,button);d.sync()
-        time.sleep(.12)
-        xtest.fake_input(d,X.ButtonRelease,button);d.sync()
+        try:
+            def pressed():
+                frame=chrome_frame()
+                return frame if frame and frame[0]>hover[0] and frame[index]==1 and abs(frame[1]-x)<=1 and abs(frame[2]-y)<=1 else None
+            down=wait(pressed,"egui button press "+name,seconds=10)
+        finally:
+            xtest.fake_input(d,X.ButtonRelease,button);d.sync()
+        def released():
+            frame=chrome_frame()
+            return frame if frame and frame[0]>down[0] and frame[index]==0 else None
+        wait(released,"egui button release "+name,seconds=10)
     def topology(active):
         name,peers=status()
         require(name==active,f"unexpected active {name}")
@@ -107,6 +129,7 @@ def main():
         # Wait for the chooser action to be admitted before waiting for native
         # startup. This distinguishes a missed UI click from a peer startup
         # failure; do not replay commands or relax any seven-engine assertion.
+        # The click helper also requires native egui motion/down/up observation.
         wait(lambda:status()[0]==name or name in status()[1],"chooser accepted "+name,seconds=10)
         wait(lambda:status()[0]==name and status()[1].get(name,(0,0,0))[2]==1,"open "+name,seconds=110)
         time.sleep(.3);topology(name)

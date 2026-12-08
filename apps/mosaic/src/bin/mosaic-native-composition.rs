@@ -95,6 +95,7 @@ struct Host{
     saved:SessionManifest,restore_queue:Vec<Workspace>,restore_active:Option<Workspace>,restore_running:bool,
     project_mode:ProjectMode,project_message:String,
     link:Option<LinkFixture>,navigator:Option<Navigator>,
+    input_frame:u64,
 }
 impl Host{
     fn new(cc:&eframe::CreationContext<'_>,dir:PathBuf,bins:PathBuf)->Self{
@@ -123,7 +124,7 @@ impl Host{
             assert!(restore_active.is_some());
         }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,input_frame:0}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -515,7 +516,10 @@ impl eframe::App for Host{
             if self.chooser{
                 ui.horizontal_wrapped(|ui|{
                     for w in Workspace::ALL{
-                        let r=ui.button(w.name());record(&mut layout,&format!("open_{}",slug(w)),&r,ppp);
+                        // A stable widget identity survives the chooser's appearance
+                        // and layout changes in the surrounding chrome.
+                        let r=ui.push_id(("workspace-chooser",slug(w)),|ui|ui.button(w.name())).inner;
+                        record(&mut layout,&format!("open_{}",slug(w)),&r,ppp);
                         if r.clicked(){open=Some(w);}
                     }
                 });
@@ -523,7 +527,10 @@ impl eframe::App for Host{
         });
         if self.pending.is_none(){
             if let Some(page)=page{self.set_page(page);}
-            if let Some(w)=open.take(){self.open(w);self.chooser=false;}
+            if let Some(w)=open.take(){
+                println!("MOSAIC_CHROME_CHOOSER_ADMITTED {}",slug(w));
+                self.open(w);self.chooser=false;
+            }
         }
         if self.navigator.is_some()&&ctx.input(|i|i.key_pressed(egui::Key::Escape)){
             self.navigator=None;self.focus_needed=true;
@@ -633,6 +640,18 @@ impl eframe::App for Host{
         // Do not issue any native requests until the close acknowledgement is consumed.
         if !self.pending.as_ref().is_some_and(|p|matches!(p.op.as_str(),"finish"|"crash"|"m1_finish")){self.sync_surfaces();}
         publish(&self.dir,"layout",&layout);self.write_status();
+        // Private test observation only. No synthesized events or command
+        // acceptance: report the actual egui pointer state after this frame.
+        // This allows the X11 driver to synchronize with the UI rather than
+        // guessing that a fixed sleep gave the application a chance to paint.
+        self.input_frame=self.input_frame.checked_add(1).unwrap();
+        let input_record=ctx.input(|i|{
+            let (x,y)=i.pointer.latest_pos().map_or((-1,-1),|p|((p.x*ppp).round() as i32,(p.y*ppp).round() as i32));
+            format!("{} {x} {y} {} {}\n",self.input_frame,
+                u8::from(i.pointer.button_down(egui::PointerButton::Primary)),
+                u8::from(i.pointer.button_down(egui::PointerButton::Secondary)))
+        });
+        publish(&self.dir,"chrome-input-frame",&input_record);
         if self.dir.join("link-fixture").is_file(){
             let nav_status=match self.navigator{
                 Some(n)=>format!("open {} {} {} {}\n",slug(n.selected.source),slug(n.selected.target),u8::from(n.context_open),route_status(n.selected,self.connection_view()).label()),
