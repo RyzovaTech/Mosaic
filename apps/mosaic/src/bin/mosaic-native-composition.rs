@@ -11,6 +11,7 @@ use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRe
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use mosaic_core::native_ui::{parse_native_tabs,FocusOwner,focus_owner};
 use mosaic_core::{live_linking::{Coordinator,Ticket,Completion,Fault as LinkFault},universal_project::{UniversalProject,NodeId,LinkId,LinkMode,Representation}};
+use mosaic_core::shelf::{Shelf,Filter as ShelfFilter,Command as ShelfCommand,Context as ShelfContext,commands as shelf_commands};
 use mosaic_core::link_navigator::{Navigator,Route,ConnectionView,Direction,route_status};
 struct LinkFixture{coordinator:Coordinator,photo:NodeId,film:NodeId,link:LinkId,inflight:Option<Ticket>,blocked:bool}
 
@@ -96,6 +97,7 @@ struct Host{
     project_mode:ProjectMode,project_message:String,
     link:Option<LinkFixture>,navigator:Option<Navigator>,
     input_frame:u64,
+    shelf:Shelf,shelf_open:bool,shelf_query:String,shelf_filter:ShelfFilter,shelf_selected:Option<NodeId>,palette:bool,shelf_focus:bool,
 }
 impl Host{
     fn new(cc:&eframe::CreationContext<'_>,dir:PathBuf,bins:PathBuf)->Self{
@@ -124,7 +126,7 @@ impl Host{
             assert!(restore_active.is_some());
         }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,input_frame:0}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,input_frame:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -208,7 +210,7 @@ impl Host{
         }
         for (i,message) in lost.into_iter().rev(){self.lose(i,message);}
     }
-    fn set_page(&mut self,page:Page){self.chrome.focus(page).unwrap();self.chooser=false;self.navigator=None;self.focus_needed=true;}
+    fn set_page(&mut self,page:Page){self.chrome.focus(page).unwrap();self.chooser=false;self.navigator=None;self.shelf_open=false;self.focus_needed=true;}
     fn poll_attach(&mut self){
         let active=self.active();
         for p in &mut self.peers{
@@ -239,7 +241,7 @@ impl Host{
         }
     }
     fn sync_surfaces(&mut self){
-        let active=self.active();let navigator_open=self.navigator.is_some();
+        let active=self.active();let navigator_open=self.navigator.is_some()||self.shelf_open;
         let mut focused=None;let mut native_focus=None;
         for p in &mut self.peers{
             let Some(xid)=p.xid else{continue};
@@ -283,7 +285,7 @@ impl Host{
     // Only explicit private fixture publication can create this connection.
     // Native target updates are admitted on activation, never broadcast.
     fn link_step(&mut self){
-        if self.pending.is_some()||self.chooser||self.navigator.is_some()||self.active()!=Some(Workspace::Film){return;}
+        if self.pending.is_some()||self.chooser||self.navigator.is_some()||self.shelf_open||self.active()!=Some(Workspace::Film){return;}
         let Some(l)=self.link.as_mut() else{return};
         if l.blocked||l.inflight.is_some()||l.coordinator.unknown(){return;}
         let revision=l.coordinator.graph().node(l.photo).unwrap().revision();
@@ -307,6 +309,17 @@ impl Host{
             Ok(None)=>{},
             Err(_)=>{l.blocked=true;publish(&self.dir,"link-state","blocked\n");}
         }
+    }
+    fn shelf_context(&self)->ShelfContext{
+        ShelfContext{idle:self.pending.is_none(),links:self.dir.join("link-fixture").is_file(),
+            project:matches!(self.project_mode,ProjectMode::Project(_)),
+            can_link:self.dir.join("link-fixture").is_file()&&self.link.is_none()&&self.can_publish_artwork()}
+    }
+    fn show_shelf(&mut self,palette:bool){
+        self.navigator=None;self.chooser=false;self.shelf_open=true;self.palette=palette;
+        self.shelf_query.clear();self.shelf_filter=ShelfFilter::All;self.shelf_selected=None;
+        self.shelf_focus=true;self.focus_needed=true;
+        if let ProjectMode::Project(p)=&self.project_mode{self.shelf.bind(p.project());}
     }
     fn connection_view(&self)->Option<ConnectionView>{
         let l=self.link.as_ref()?;
@@ -359,7 +372,7 @@ impl Host{
         println!("MOSAIC_NATIVE_LINK_REVISION_PASS {revision}");
     }
     fn request(&mut self,ctx:&egui::Context){
-        if self.pending.is_some()||self.navigator.is_some(){return;}
+        if self.pending.is_some()||self.navigator.is_some()||self.shelf_open{return;}
         let Some(req)=bounded(&self.dir,"request",64) else{return};
         let (seq,op)=parse_request(&req);
         if seq==self.last_request{return;}
@@ -465,7 +478,7 @@ impl eframe::App for Host{
         self.poll_pending();
         self.poll_attach();
         self.restore_step();
-        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;
+        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
             ui.horizontal_wrapped(|ui|{
                 ui.heading("Mosaic");
@@ -477,20 +490,28 @@ impl eframe::App for Host{
                 }
                 let r=ui.add_enabled(self.peers.len()<Workspace::ALL.len()&&self.pending.is_none(),egui::Button::new("+ Workspace"));record(&mut layout,"plus",&r,ppp);
                 if r.clicked(){
-                    self.chooser=!self.chooser;self.navigator=None;
+                    self.chooser=!self.chooser;self.navigator=None;self.shelf_open=false;
                     // The host owns chooser input while it is visible. Do not
                     // let the currently selected peer retain keyboard focus.
                     self.focus_needed=true;
                 }
                 ui.label("Native composition • private fixture");
             });
+            if self.dir.join("m1-fixture").is_file()||self.dir.join("link-fixture").is_file(){
+                ui.horizontal(|ui|{
+                    let r=ui.add_enabled(self.pending.is_none(),egui::Button::new("Search / Commands"));record(&mut layout,"command_palette",&r,ppp);
+                    if r.clicked(){self.show_shelf(true);}
+                    let r=ui.add_enabled(self.pending.is_none()&&matches!(self.project_mode,ProjectMode::Project(_)),egui::Button::new("Shelf"));record(&mut layout,"asset_shelf",&r,ppp);
+                    if r.clicked(){self.show_shelf(false);}
+                });
+            }
             if self.dir.join("link-fixture").is_file(){
-                let available=self.can_publish_artwork()&&self.navigator.is_none();
+                let available=self.can_publish_artwork()&&self.navigator.is_none()&&!self.shelf_open;
                 ui.horizontal_wrapped(|ui|{
                     let r=ui.add_enabled(self.pending.is_none(),egui::Button::new("Links"));record(&mut layout,"link_navigator",&r,ppp);
                     if r.clicked(){
                         self.navigator=if self.navigator.is_some(){None}else{Some(Navigator::new(self.active().unwrap_or(Workspace::Photo)))};
-                        self.chooser=false;self.focus_needed=true;
+                        self.chooser=false;self.shelf_open=false;self.focus_needed=true;
                     }
                     let r=ui.add_enabled(available,egui::Button::new(if self.link.is_none(){"Link to Film"}else{"Publish changes"}));record(&mut layout,"publish_artwork",&r,ppp);
                     if r.clicked(){chrome_publish=Some(if self.link.is_none(){1}else{2});}
@@ -532,12 +553,71 @@ impl eframe::App for Host{
                 self.open(w);self.chooser=false;
             }
         }
+        // Ctrl+K belongs to Mosaic only when its chrome already owns input.
+        // No global X11 grab or interception of original editor shortcuts.
+        if self.pending.is_none()&&(self.dir.join("m1-fixture").is_file()||self.dir.join("link-fixture").is_file())&&
+            (self.active().is_none()||self.chooser||self.navigator.is_some()||self.shelf_open)&&
+            ctx.input(|i|i.modifiers.ctrl&&i.key_pressed(egui::Key::K)){
+            self.show_shelf(true);
+        }
+        if self.shelf_open&&ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.shelf_open=false;self.focus_needed=true;}
         if self.navigator.is_some()&&ctx.input(|i|i.key_pressed(egui::Key::Escape)){
             self.navigator=None;self.focus_needed=true;
         }
         egui::CentralPanel::default().show(ctx,|ui|{
             self.region=Region::from_rect(ui.max_rect(),ppp);
-            if let Some(mut nav)=self.navigator.take(){
+            if self.shelf_open{
+                ui.horizontal(|ui|{
+                    ui.heading(if self.palette{"Command Palette"}else{"Project Shelf"});
+                    let r=ui.button("Back");record(&mut layout,"shelf_back",&r,ppp);
+                    if r.clicked(){self.shelf_open=false;self.focus_needed=true;}
+                });
+                let r=ui.add(egui::TextEdit::singleline(&mut self.shelf_query).hint_text("Search documents, assets, commands").char_limit(120).desired_width(420.));
+                record(&mut layout,"shelf_search",&r,ppp);
+                if self.shelf_focus{r.request_focus();self.shelf_focus=false;}
+                let available_commands=shelf_commands(&self.shelf_query,self.shelf_context());
+                if self.palette{
+                    ui.label("Available commands");
+                    for command in &available_commands{
+                        let key=match command{ShelfCommand::Home=>"home",ShelfCommand::Links=>"links",ShelfCommand::Shelf=>"shelf",ShelfCommand::LinkArtwork=>"link_artwork"};
+                        let r=ui.button(command.label());record(&mut layout,&format!("command_{key}"),&r,ppp);
+                        if r.clicked(){shelf_command=Some(*command);}
+                    }
+                    if ctx.input(|i|i.key_pressed(egui::Key::Enter))&&available_commands.len()==1&&
+                        !self.shelf_query.trim().is_empty(){shelf_command=available_commands.first().copied();}
+                    ui.separator();
+                }
+                if let ProjectMode::Project(p)=&self.project_mode{
+                    self.shelf.bind(p.project());
+                    ui.horizontal(|ui|{
+                        for (filter,label,key) in [(ShelfFilter::All,"All","all"),(ShelfFilter::Documents,"Documents","documents"),(ShelfFilter::Assets,"Assets","assets"),(ShelfFilter::Pinned,"Pinned","pinned"),(ShelfFilter::Recent,"Recent","recent")]{
+                            let r=ui.selectable_label(self.shelf_filter==filter,label);record(&mut layout,&format!("shelf_{key}"),&r,ppp);
+                            if r.clicked(){self.shelf_filter=filter;}
+                        }
+                    });
+                    let rows=self.shelf.items(p.project(),&self.shelf_query,self.shelf_filter);
+                    ui.label(format!("{} item(s) • Recent means inspected this session",rows.len()));
+                    egui::ScrollArea::vertical().max_height(340.).show(ui,|ui|{
+                        for item in &rows{
+                            ui.horizontal(|ui|{
+                                let available=p.availability(item.id);
+                                let r=ui.selectable_label(self.shelf_selected==Some(item.id),format!("{}  •  {}  •  {:?}",item.title,item.category(),available));
+                                record(&mut layout,&format!("shelf_item_{}",item.id.value()),&r,ppp);
+                                if r.clicked(){self.shelf_selected=Some(item.id);self.shelf.visit(p.project(),item.id).unwrap();}
+                                let r=ui.button(if item.pinned{"Unpin"}else{"Pin"});
+                                record(&mut layout,&format!("shelf_pin_{}",item.id.value()),&r,ppp);
+                                if r.clicked(){let _=self.shelf.pin(p.project(),item.id);}
+                            });
+                        }
+                    });
+                    if let Some(id)=self.shelf_selected{
+                        if let Some(n)=p.project().node(id){
+                            ui.separator();ui.label(format!("Selected: {} • revision {}",n.title(),n.revision()));
+                            ui.label("Saved project metadata only. Native reopening and direct asset insertion are not enabled.");
+                        }
+                    }
+                }else{ui.label("No saved project open. Available commands only.");}
+            }else if let Some(mut nav)=self.navigator.take(){
                 let view=self.connection_view();
                 let mut close=false;
                 ui.horizontal(|ui|{
@@ -607,7 +687,7 @@ impl eframe::App for Host{
                         ui.label(format!("Shared assets: {}",p.assets(None).len()));
                         ui.label("Private saved project snapshot — production document opening is not enabled.");
                         let r=ui.button("Return to standalone");record(&mut layout,"project_standalone",&r,ppp);
-                        if r.clicked(){self.project_mode=ProjectMode::Standalone;}
+                        if r.clicked(){self.project_mode=ProjectMode::Standalone;self.shelf.clear();self.shelf_selected=None;}
                     }
                 }
                 if self.dir.join("m1-fixture").is_file()&&self.peers.is_empty()&&
@@ -635,6 +715,16 @@ impl eframe::App for Host{
         if self.pending.is_none(){
             // The retry button lives in the content panel rather than the tab strip.
             if let Some(w)=open{if self.faults.iter().any(|(kind,_)|*kind==w){self.open(w);}}
+        }
+        if let Some(command)=shelf_command{
+            if command.available(self.shelf_context()){
+                match command{
+                    ShelfCommand::Home=>self.set_page(Page::Home),
+                    ShelfCommand::Shelf=>self.show_shelf(false),
+                    ShelfCommand::Links=>{self.shelf_open=false;self.navigator=Some(Navigator::new(self.active().unwrap_or(Workspace::Photo)));self.focus_needed=true;},
+                    ShelfCommand::LinkArtwork=>{self.shelf_open=false;self.focus_needed=true;chrome_publish=Some(1);},
+                }
+            }
         }
         // During acknowledged fixture close, the child may have destroyed its XID.
         // Do not issue any native requests until the close acknowledgement is consumed.
@@ -664,9 +754,16 @@ impl eframe::App for Host{
             ProjectMode::Project(p)=>format!("project {} {}\n",p.project().nodes().count(),p.assets(None).len()),
         };
         publish(&self.dir,"project-status",&project_status);
+        if self.dir.join("m1-fixture").is_file()||self.dir.join("link-fixture").is_file(){
+            let status=if self.shelf_open{
+                let count=match &self.project_mode{ProjectMode::Project(p)=>self.shelf.items(p.project(),&self.shelf_query,self.shelf_filter).len(),_=>0};
+                format!("{} {:?} {} {}\n",if self.palette{"palette"}else{"shelf"},self.shelf_filter,count,self.shelf_selected.map_or(0,|id|id.value()))
+            }else{"closed\n".into()};
+            publish(&self.dir,"shelf-status",&status);
+        }
         self.request(ctx);
         if let Some(revision)=chrome_publish{
-            if self.navigator.is_none()&&self.can_publish_artwork(){
+            if self.navigator.is_none()&&!self.shelf_open&&self.can_publish_artwork(){
                 let p=self.peers.iter_mut().find(|p|p.w==Workspace::Photo&&p.ready).unwrap();
                 p.seq+=1;let op=format!("link_publish_{revision}");
                 publish(&p.dir,"request",&format!("{} {op}\n",p.seq));
