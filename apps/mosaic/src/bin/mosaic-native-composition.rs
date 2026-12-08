@@ -11,6 +11,7 @@ use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRe
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use mosaic_core::native_ui::{parse_native_tabs,FocusOwner,focus_owner};
 use mosaic_core::{live_linking::{Coordinator,Ticket,Completion,Fault as LinkFault},universal_project::{UniversalProject,NodeId,LinkId,LinkMode,Representation}};
+use mosaic_core::resources::{Activity,activity,host_poll_ms,parse_rss_kib};
 use mosaic_core::output_center::{History,Readiness,package_readiness,native_frame_readiness,publish_package_png,publish_saved_png};
 use mosaic_core::split_view::{Axis as SplitAxis,Split,Rect as SplitRect};
 use mosaic_core::shelf::{Shelf,Filter as ShelfFilter,Command as ShelfCommand,Context as ShelfContext,commands as shelf_commands};
@@ -57,6 +58,10 @@ fn publish(dir:&Path,name:&str,value:&str){
     let path=dir.join(name);let tmp=dir.join(format!("{name}.tmp"));
     fs::write(&tmp,value).expect("private host record");fs::rename(tmp,path).expect("publish host record");
 }
+fn publish_observation(dir:&Path,name:&str,value:&str){
+    if fs::read_to_string(dir.join(name)).is_ok_and(|old|old==value){return;}
+    publish(dir,name,value);
+}
 fn bounded(dir:&Path,name:&str,max:u64)->Option<String>{
     let path=dir.join(name);let meta=fs::metadata(&path).ok()?;
     assert!(meta.is_file()&&meta.len()<=max,"invalid private record {name}");
@@ -82,7 +87,7 @@ fn parse_request(s:&str)->(u64,&str){
 }
 struct Peer{
     w:Workspace,attempt:Attempt,dir:PathBuf,child:Child,slot:u32,xid:Option<u32>,id:Option<SurfaceId>,
-    started:Instant,ready:bool,seq:u64,mapped:bool,region:Option<Region>,
+    started:Instant,ready:bool,seq:u64,mapped:bool,region:Option<Region>,activity:Option<(Activity,bool)>,startup_ms:Option<u128>,
 }
 impl Drop for Peer{
     fn drop(&mut self){
@@ -98,7 +103,7 @@ struct Host{
     saved:SessionManifest,restore_queue:Vec<Workspace>,restore_active:Option<Workspace>,restore_running:bool,
     project_mode:ProjectMode,project_message:String,
     link:Option<LinkFixture>,navigator:Option<Navigator>,
-    input_frame:u64,split:Option<Split>,output_open:bool,history:History,output_message:String,output_count:u64,restore_count:u64,
+    input_frame:u64,split:Option<Split>,low_resource:bool,resource_sample:Option<Instant>,resource_text:String,tabs_cache:Option<(Workspace,String,Option<usize>)>,output_open:bool,history:History,output_message:String,output_count:u64,restore_count:u64,
     shelf:Shelf,shelf_open:bool,shelf_query:String,shelf_filter:ShelfFilter,shelf_selected:Option<NodeId>,palette:bool,shelf_focus:bool,
 }
 impl Host{
@@ -128,7 +133,7 @@ impl Host{
             assert!(restore_active.is_some());
         }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,input_frame:0,split:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -181,7 +186,7 @@ impl Host{
             Ok(child)=>child,
             Err(err)=>{let _=self.conn.destroy_window(slot).and_then(|c|{let _=c.check();Ok(())});return Err(err.into());}
         };
-        Ok(Peer{w,attempt,dir,child,slot,xid:None,id:None,started:Instant::now(),ready:false,seq:0,mapped:false,region:None})
+        Ok(Peer{w,attempt,dir,child,slot,xid:None,id:None,started:Instant::now(),ready:false,seq:0,mapped:false,region:None,activity:None,startup_ms:None})
     }
     // Called only after try_wait observed termination. Do not turn loss into clean close.
     fn lose(&mut self,i:usize,message:String){
@@ -257,7 +262,11 @@ impl Host{
             if !p.ready && p.xid.is_some(){
                 assert!(p.started.elapsed()<Duration::from_secs(100),"original UI first frame timeout");
                 p.ready=bounded(&p.dir,"drawn",16).is_some();
-                if p.ready{self.attempts.ready(p.attempt).unwrap();self.focus_needed=true;}
+                if p.ready{
+                    self.attempts.ready(p.attempt).unwrap();self.focus_needed=true;
+                    p.startup_ms=Some(p.started.elapsed().as_millis());
+                    println!("MOSAIC_M9_NATIVE_STARTUP_MS {} {}",slug(p.w),p.startup_ms.unwrap());
+                }
             }
         }
     }
@@ -270,13 +279,20 @@ impl Host{
             let Some(xid)=p.xid else{continue};
             let pane=split.and_then(|(s,a,b)|if s.first==p.w{Some(a)}else if s.second==p.w{Some(b)}else{None});
             let region=pane.unwrap_or(self.region);
-            if p.region!=Some(region){
+            let visible=!navigator_open&&(active==Some(p.w)||pane.is_some());
+            // Keep hidden sessions attached at their previous extent; resize
+            // only when visible again. Startup still gets its initial geometry.
+            if (visible||!p.ready)&&p.region!=Some(region){
                 self.conn.configure_window(p.slot,&ConfigureWindowAux::new().x(i32::from(region.x)).y(i32::from(region.y)).width(u32::from(region.w)).height(u32::from(region.h))).unwrap().check().unwrap();
                 self.conn.configure_window(xid,&ConfigureWindowAux::new().x(0).y(0).width(u32::from(region.w)).height(u32::from(region.h))).unwrap().check().unwrap();
                 self.surfaces.resize(p.id.unwrap(),region.extent()).unwrap();
                 p.region=Some(region);
             }
-            let visible=!navigator_open&&(active==Some(p.w)||pane.is_some());
+            let role=(activity(p.ready,visible),self.low_resource);
+            if p.activity!=Some(role){
+                publish(&p.dir,"host-activity",&format!("{} {}\n",role.0.label(),u8::from(role.1)));
+                p.activity=Some(role);
+            }
             if visible&&!p.mapped{
                 self.conn.map_window(p.slot).unwrap().check().unwrap();self.conn.map_window(xid).unwrap().check().unwrap();p.mapped=true;
             }else if !visible&&p.mapped{
@@ -313,6 +329,12 @@ impl Host{
         if self.pending.is_some()||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.active()!=Some(Workspace::Film){return;}
         let Some(l)=self.link.as_mut() else{return};
         if l.blocked||l.inflight.is_some()||l.coordinator.unknown(){return;}
+        // Avoid filesystem probes and graph planning for an already applied,
+        // paused, snapshot or independent route. Still recheck missing pending
+        // sources on subsequent eligible frames.
+        let Some(link)=l.coordinator.graph().link(l.link)else{return;};
+        if !l.coordinator.enabled()||l.coordinator.paused(l.link)||link.mode()!=LinkMode::Live||
+            l.coordinator.graph().export_ready(l.film).unwrap_or(false){return;}
         let revision=l.coordinator.graph().node(l.photo).unwrap().revision();
         let source=self.dir.join(format!("linked-assets/revision-{revision}/artwork.png"));
         let present=fs::symlink_metadata(&source).is_ok_and(|m|m.file_type().is_file()&&m.len()<=1024*1024);
@@ -506,12 +528,25 @@ impl Host{
         }
         self.pending=Some(pending);
     }
+    fn sample_resources(&mut self){
+        if self.resource_sample.is_some_and(|t|t.elapsed()<Duration::from_secs(1)){return;}
+        self.resource_sample=Some(Instant::now());
+        let rss=|pid:u32|fs::read_to_string(format!("/proc/{pid}/status")).ok().and_then(|s|parse_rss_kib(&s));
+        let mut record=format!("host {}\n",rss(std::process::id()).map_or("unknown".into(),|v|v.to_string()));
+        for p in &self.peers{
+            record.push_str(&format!("{} {} {} {} {}\n",slug(p.w),p.child.id(),
+                p.activity.map_or("starting",|v|v.0.label()),
+                rss(p.child.id()).map_or("unknown".into(),|v|v.to_string()),
+                p.startup_ms.map_or("unknown".into(),|v|v.to_string())));
+        }
+        self.resource_text=record;publish(&self.dir,"resource-sample",&self.resource_text);
+    }
     fn write_status(&self){
         let mut status=format!("active {}\n",self.active().map(slug).unwrap_or("home"));
         for p in &self.peers{
             status.push_str(&format!("peer {} {} {} {}\n",slug(p.w),p.xid.unwrap_or(0),p.slot,u8::from(p.ready)));
         }
-        publish(&self.dir,"status",&status);
+        publish_observation(&self.dir,"status",&status);
     }
 }
 fn record(layout:&mut String,key:&str,r:&egui::Response,ppp:f32){
@@ -569,7 +604,7 @@ impl eframe::App for Host{
                         let enabled=l.coordinator.enabled();
                         let r=ui.add_enabled(idle,egui::Button::new(if enabled{"Live ON"}else{"Live OFF"}));record(&mut layout,"link_toggle",&r,ppp);
                         if r.clicked(){l.coordinator.set_enabled(!enabled).unwrap();}
-                        publish(&self.dir,"link-policy",&format!("{} {}\n",u8::from(l.coordinator.enabled()),u8::from(l.coordinator.paused(l.link))));
+                        publish_observation(&self.dir,"link-policy",&format!("{} {}\n",u8::from(l.coordinator.enabled()),u8::from(l.coordinator.paused(l.link))));
                     }
                     if let Some(v)=self.connection_view(){ui.label(v.status().label());}
                 });
@@ -610,13 +645,21 @@ impl eframe::App for Host{
                     }
                 }
             }
+            if self.dir.join("resource-fixture").is_file(){
+                ui.horizontal(|ui|{
+                    let r=ui.checkbox(&mut self.low_resource,"Low-resource mode");record(&mut layout,"low_resource",&r,ppp);
+                    ui.label(format!("{} / 7 engines loaded",self.peers.len()));
+                });
+            }
             // Original document tabs stay in the original editor. A compact
             // count is derived from its live session, not from fixture commands.
             if let Some(p)=self.peers.iter().find(|p|Some(p.w)==self.active()&&p.ready){
                 if let Some(record)=bounded(&p.dir,"native-tabs",4096){
-                    if let Ok(Some(tabs))=parse_native_tabs(&record){
-                        ui.label(format!("{} native document(s)",tabs.ids.len()));
+                    if self.tabs_cache.as_ref().is_none_or(|(w,old,_)|*w!=p.w||old!=&record){
+                        let count=parse_native_tabs(&record).ok().flatten().map(|tabs|tabs.ids.len());
+                        self.tabs_cache=Some((p.w,record,count));
                     }
+                    if let Some((_,_,Some(count)))=&self.tabs_cache{ui.label(format!("{count} native document(s)"));}
                 }
             }
             if self.chooser{
@@ -844,6 +887,10 @@ impl eframe::App for Host{
                 }else{self.split=None;self.focus_needed=true;}
             }else if self.active().is_none(){
                 ui.heading("Mosaic Home");
+                if self.dir.join("resource-fixture").is_file(){
+                    ui.label("Resource monitor • RSS KiB per process, not unique RAM or GPU memory");
+                    ui.monospace(&self.resource_text);
+                }
                 match &self.project_mode{
                     ProjectMode::Standalone=>{
                         ui.label("Standalone mode — open an original workspace without a project.");
@@ -899,10 +946,10 @@ impl eframe::App for Host{
         // During acknowledged fixture close, the child may have destroyed its XID.
         // Do not issue any native requests until the close acknowledgement is consumed.
         if !self.pending.as_ref().is_some_and(|p|matches!(p.op.as_str(),"finish"|"crash"|"m1_finish")){self.sync_surfaces();}
-        publish(&self.dir,"layout",&layout);self.write_status();
+        publish_observation(&self.dir,"layout",&layout);self.write_status();
         if self.dir.join("link-fixture").is_file(){
             let status=self.split.map_or_else(||"single\n".to_owned(),|s|format!("{} {} {} {} {}\n",s.axis.label(),slug(s.first),slug(s.second),s.share(),self.active().map(slug).unwrap_or("home")));
-            publish(&self.dir,"split-status",&status);
+            publish_observation(&self.dir,"split-status",&status);
         }
         // Private test observation only. No synthesized events or command
         // acceptance: report the actual egui pointer state after this frame.
@@ -921,24 +968,24 @@ impl eframe::App for Host{
                 Some(n)=>format!("open {} {} {} {}\n",slug(n.selected.source),slug(n.selected.target),u8::from(n.context_open),route_status(n.selected,self.connection_view()).label()),
                 None=>"closed\n".into(),
             };
-            publish(&self.dir,"navigator-status",&nav_status);
+            publish_observation(&self.dir,"navigator-status",&nav_status);
         }
         let project_status=match &self.project_mode{
             ProjectMode::Standalone=>"standalone\n".to_owned(),
             ProjectMode::Project(p)=>format!("project {} {}\n",p.project().nodes().count(),p.assets(None).len()),
         };
-        publish(&self.dir,"project-status",&project_status);
+        publish_observation(&self.dir,"project-status",&project_status);
         if self.dir.join("m1-fixture").is_file()||self.dir.join("link-fixture").is_file(){
             let status=if self.output_open{format!("open {:?} {} {} {}\n",self.output_readiness(),self.history.entries().len(),self.output_count,self.restore_count)}else{"closed\n".into()};
-            publish(&self.dir,"output-status",&status);
-            publish(&self.dir,"output-message",&self.output_message);
+            publish_observation(&self.dir,"output-status",&status);
+            publish_observation(&self.dir,"output-message",&self.output_message);
         }
         if self.dir.join("m1-fixture").is_file()||self.dir.join("link-fixture").is_file(){
             let status=if self.shelf_open{
                 let count=match &self.project_mode{ProjectMode::Project(p)=>self.shelf.items(p.project(),&self.shelf_query,self.shelf_filter).len(),_=>0};
                 format!("{} {:?} {} {}\n",if self.palette{"palette"}else{"shelf"},self.shelf_filter,count,self.shelf_selected.map_or(0,|id|id.value()))
             }else{"closed\n".into()};
-            publish(&self.dir,"shelf-status",&status);
+            publish_observation(&self.dir,"shelf-status",&status);
         }
         self.request(ctx);
         if let Some(revision)=chrome_publish{
@@ -950,7 +997,16 @@ impl eframe::App for Host{
             }
         }
         self.link_step();
-        ctx.request_repaint_after(Duration::from_millis(40));
+        let urgent=self.pending.is_some()||self.restore_running||self.focus_needed||
+            self.peers.iter().any(|p|!p.ready)||self.split.is_some()||self.chooser||
+            self.navigator.is_some()||self.shelf_open||self.output_open||
+            self.link.as_ref().is_some_and(|l|!l.coordinator.graph().export_ready(l.film).unwrap_or(false));
+        let interval=host_poll_ms(urgent,self.peers.iter().any(|p|p.mapped),self.low_resource);
+        if self.dir.join("resource-fixture").is_file(){
+            self.sample_resources();
+            publish_observation(&self.dir,"resource-policy",&format!("{} {interval} {}\n",u8::from(self.low_resource),self.peers.len()));
+        }
+        ctx.request_repaint_after(Duration::from_millis(interval));
     }
     fn on_exit(&mut self,_:Option<&eframe::glow::Context>){
         assert!(self.quitting&&self.peers.is_empty(),"host exited with native editors");

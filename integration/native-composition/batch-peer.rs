@@ -99,6 +99,7 @@ fn m1_name(w:Workspace)->&'static str{match w{
 }}
 struct Peer{
     editor:Editor,dir:PathBuf,flow:Flow,seq:u64,frames:u64,pointer:u64,keys:u64,edited:bool,finished:bool,last_tabs:Option<String>,
+    last_resource_sample:Option<Instant>,
 }
 impl Peer {
     fn m1(&mut self,ctx:&Context,op:&str)->&'static str{
@@ -215,7 +216,19 @@ impl App for Peer{
             if self.last_tabs.as_ref()!=Some(&tabs){
                 publish(&self.dir,"native-tabs",&tabs);self.last_tabs=Some(tabs);
             }
-            ctx.request_repaint_after(Duration::from_millis(40));
+            // Only change our own periodic request. Original engine logic,
+            // rendering, repaint requests and command processing stay intact.
+            let interval=match std::fs::read_to_string(self.dir.join("host-activity")).ok().as_deref(){
+                Some("background 1\n")=>250,
+                Some("background 0\n")=>160,
+                _=>40,
+            };
+            if self.dir.parent().unwrap().join("resource-fixture").is_file()&&
+                self.last_resource_sample.is_none_or(|t|t.elapsed()>=Duration::from_secs(1)){
+                self.last_resource_sample=Some(Instant::now());
+                publish(&self.dir,"resource-frame",&format!("{} {interval}\n",self.frames));
+            }
+            ctx.request_repaint_after(Duration::from_millis(interval));
         }
     }
     EXIT_HOOK
@@ -250,6 +263,6 @@ fn main()->eframe::Result{
         cc.egui_ctx.set_embed_viewports(true);
         cc.egui_ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         cc.egui_ctx.request_repaint();
-        Ok(Box::new(Peer{editor,dir,flow:Flow::default(),seq:0,frames:0,pointer:0,keys:0,edited:false,finished:false,last_tabs:None}))
+        Ok(Box::new(Peer{editor,dir,flow:Flow::default(),seq:0,frames:0,pointer:0,keys:0,edited:false,finished:false,last_tabs:None,last_resource_sample:None}))
     }))
 }
