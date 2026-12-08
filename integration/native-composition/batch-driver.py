@@ -287,7 +287,11 @@ def main():
             click("shelf_item_"+photo);wait(lambda:read("shelf-status")==f"shelf Documents 7 {photo}\n","inspect saved Photo document")
             click("shelf_recent");wait(lambda:read("shelf-status")==f"shelf Recent 2 {photo}\n","recent actual inspections")
             chord("Escape");wait(lambda:read("shelf-status")=="closed\n","close shelf")
+            require(d.get_input_focus().focus.id==host.id,"Home owns native keyboard focus before shortcut")
+            # Keep the rapid full chord (including modifier release) to exercise
+            # event-local modifier matching even if it arrives in one UI frame.
             chord("Control_L","k");wait(lambda:read("shelf-status")=="palette All 8 0\n","Home Ctrl+K command palette")
+            require("MOSAIC_M6_CHROME_SHORTCUT_ADMITTED" in (base/"host.log").read_text().splitlines(),"actual shortcut admission")
             click("shelf_search")
             for key in "raster":chord(key)
             wait(lambda:read("shelf-status")=="palette All 1 0\n","actual keyboard search shared asset")
@@ -600,7 +604,7 @@ def main():
             print("MOSAIC_R12_SEVEN_IN_ONE_RUST_SHELL_PASS",flush=True)
     except Exception:
         # Collect bounded evidence before termination destroys the X11 window.
-        print(f"--- layout ---\n{read('layout')[-4096:]}--- status ---\n{read('status')[-4096:]}",flush=True)
+        print(f"--- layout ---\n{read('layout')[-4096:]}--- status ---\n{read('status')[-4096:]}--- shelf ---\n{read('shelf-status')[-256:]}--- chrome input ---\n{read('chrome-input-frame')[-256:]}",flush=True)
         try:
             print(f"X11 focus={d.get_input_focus().focus!r}; "
                   f"root children={[w.id for w in root.query_tree().children]}",flush=True)

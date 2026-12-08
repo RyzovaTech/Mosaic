@@ -557,8 +557,11 @@ impl eframe::App for Host{
         // No global X11 grab or interception of original editor shortcuts.
         if self.pending.is_none()&&(self.dir.join("m1-fixture").is_file()||self.dir.join("link-fixture").is_file())&&
             (self.active().is_none()||self.chooser||self.navigator.is_some()||self.shelf_open)&&
-            ctx.input(|i|i.modifiers.ctrl&&i.key_pressed(egui::Key::K)){
+            ctx.input_mut(|i|i.consume_key(egui::Modifiers::CTRL,egui::Key::K)){
+            // Match the modifiers attached to the actual key-press event, not
+            // the final modifier state after a rapid Ctrl+K press/release.
             self.show_shelf(true);
+            println!("MOSAIC_M6_CHROME_SHORTCUT_ADMITTED");
         }
         if self.shelf_open&&ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.shelf_open=false;self.focus_needed=true;}
         if self.navigator.is_some()&&ctx.input(|i|i.key_pressed(egui::Key::Escape)){
