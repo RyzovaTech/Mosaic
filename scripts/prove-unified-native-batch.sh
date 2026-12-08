@@ -67,6 +67,7 @@ echo MOSAIC_M4_NATIVE_LINK_GATE_PASS
 grep -Fx MOSAIC_M5_NAVIGATOR_ROUTE_FOCUS_PASS "$scratch/native-link.log"
 grep -Fx MOSAIC_M5_CONTEXT_STATUS_PASS "$scratch/native-link.log"
 echo MOSAIC_M5_NATIVE_INTERACTION_GATE_PASS
+grep -Fx MOSAIC_M6_COMMAND_PALETTE_PASS "$scratch/native-link.log"
 for engine in vectorcraft effectcraft lightcraft designcraft pdfcraft; do
   build_or_stage "$engine" "$scratch/bins/$engine"
   echo "MOSAIC_R12_LOCKED_PEER_BUILD_PASS $engine"
@@ -102,6 +103,8 @@ grep -Fx MOSAIC_M3_PROJECT_HOME_ROUNDTRIP_PASS "$scratch/m1.log"
 grep -Fx MOSAIC_M3_PORTABLE_PROJECT_PASS "$scratch/m1/host.log"
 grep -Fx MOSAIC_M3_NATIVE_ASSET_EXPORT_PASS "$scratch/m1/photocraft/peer.log"
 echo MOSAIC_M3_UNIVERSAL_PROJECT_GATE_PASS
+grep -Fx MOSAIC_M6_PROJECT_SHELF_PASS "$scratch/m1.log"
+echo MOSAIC_M6_SHELF_COMMAND_GATE_PASS
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/m1.log"
 git diff --exit-code -- apps/photocraft apps/filmcraft apps/vectorcraft apps/effectcraft apps/lightcraft apps/designcraft apps/pdfcraft Cargo.lock
 timeout 1200s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/runtime" 2>&1 | tee "$scratch/result.log"
