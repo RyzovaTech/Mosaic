@@ -26,12 +26,14 @@ jobs:
       CARGO_NET_RETRY: '3'
       RUST_BACKTRACE: '1'
       NATIVE_TARGET: ${{ matrix.target }}
-      CACHE_DIR: ${{ runner.temp }}/native-cache
-      STAGE_DIR: ${{ runner.temp }}/native-stage
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set runner-local artifact paths
+        run: |
+          echo "CACHE_DIR=$RUNNER_TEMP/native-cache" >> "$GITHUB_ENV"
+          echo "STAGE_DIR=$RUNNER_TEMP/native-stage" >> "$GITHUB_ENV"
       - name: Native dependencies
         run: bash scripts/native-ci-deps.sh
       - run: rustup toolchain install 1.100.0 --profile minimal
@@ -39,7 +41,8 @@ jobs:
         id: identity
         run: |
           python3 scripts/audit_frontends.py
-          bash -n scripts/build-native-peer.sh scripts/prove-unified-native-batch.sh scripts/native-ci-deps.sh
+          for script in scripts/build-native-peer.sh scripts/prove-unified-native-batch.sh scripts/native-ci-deps.sh; do bash -n "$script"; done
+          python3 scripts/test-native-ci-artifacts.py
           echo "key=$(python3 scripts/native-ci-artifacts.py key "$NATIVE_TARGET")" >> "$GITHUB_OUTPUT"
       - name: Restore exact native binary cache
         if: inputs.mode != 'cold'
@@ -72,6 +75,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 1
+          overwrite: true
   seven-native-workspaces:
     needs: build-native
     if: ${{ always() && !cancelled() && (needs.build-native.result == 'success' || (inputs.mode == 'sequential' && needs.build-native.result == 'skipped')) }}
@@ -93,6 +97,7 @@ jobs:
           bash -n scripts/prove-unified-native-batch.sh
           /usr/bin/python3 -m py_compile integration/native-composition/batch-driver.py integration/native-composition/menu_locator.py scripts/native-ci-artifacts.py
           /usr/bin/python3 integration/native-composition/test_menu_locator.py
+          python3 scripts/test-native-ci-artifacts.py
       - uses: actions/download-artifact@v4
         if: inputs.mode != 'sequential'
         with:
