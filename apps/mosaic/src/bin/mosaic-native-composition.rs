@@ -280,9 +280,10 @@ impl Host{
             let pane=split.and_then(|(s,a,b)|if s.first==p.w{Some(a)}else if s.second==p.w{Some(b)}else{None});
             let region=pane.unwrap_or(self.region);
             let visible=!navigator_open&&(active==Some(p.w)||pane.is_some());
-            // Keep hidden sessions attached at their previous extent; resize
-            // only when visible again. Startup still gets its initial geometry.
-            if (visible||!p.ready)&&p.region!=Some(region){
+            // Preserve the native resize contract for every attached peer,
+            // including hidden sessions. Only skip unchanged geometry. Hidden
+            // repaint cadence is a separate cooperative optimization.
+            if p.region!=Some(region){
                 self.conn.configure_window(p.slot,&ConfigureWindowAux::new().x(i32::from(region.x)).y(i32::from(region.y)).width(u32::from(region.w)).height(u32::from(region.h))).unwrap().check().unwrap();
                 self.conn.configure_window(xid,&ConfigureWindowAux::new().x(0).y(0).width(u32::from(region.w)).height(u32::from(region.h))).unwrap().check().unwrap();
                 self.surfaces.resize(p.id.unwrap(),region.extent()).unwrap();
