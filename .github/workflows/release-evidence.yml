@@ -1,0 +1,51 @@
+name: Mosaic release evidence (no publication)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Read-only upstream scan or exact-commit source candidate evidence
+        type: choice
+        options: [detect, candidate]
+        default: detect
+      rollback:
+        description: Previously tested exact ancestor SHA (candidate only)
+        type: string
+        required: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evidence:
+    if: github.repository == 'RyzovaTech/Mosaic' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/phase-'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source and compatibility contracts
+        run: |
+          python3 scripts/verify_upstream.py
+          python3 scripts/audit_frontends.py
+          python3 scripts/test_release_candidate.py
+      - name: Produce read-only evidence
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          ROLLBACK: ${{ inputs.rollback }}
+        run: |
+          if [ "$MODE" = detect ]; then
+            python3 scripts/release_candidate.py detect --output "$RUNNER_TEMP/mosaic-evidence.json"
+          elif [ "$MODE" = candidate ]; then
+            python3 scripts/release_candidate.py candidate --rollback "$ROLLBACK" --output "$RUNNER_TEMP/mosaic-evidence.json"
+          else
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mosaic-source-evidence
+          path: ${{ runner.temp }}/mosaic-evidence.json
+          if-no-files-found: error
+          retention-days: 14

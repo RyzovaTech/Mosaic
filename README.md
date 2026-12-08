@@ -1,43 +1,36 @@
-# Mosaic — Phase 2A.1 full source foundation
+# Mosaic
 
-Seven creative engines. One creative space. Experimental, desktop-first workspace.
+Seven creative engines. One creative space. Experimental, desktop-first workspace by Ryzova, with gratitude to the independent ArtCraft creators.
 
-**Status:** standalone shell with seven vendored upstream source environments (source import must pass verification); no ArtCraft engines integrated into the UI. Phase 1 Linux CI passed; manual GUI and other platform verification remain pending. This is not a creative editor yet. Upstream source and original assets belong to independent directories under apps/, not bundled in the Mosaic binary. No external service, login or telemetry is included in the shell code.
+**Status:** verified experimental Linux/X11 native integration fixtures, not a shipping creative editor. Seven exact original source trees are vendored; all seven original native editor surfaces have been exercised in a private test host. The default `cargo run -p mosaic` application is still the earlier shell prototype, not the verified native integration host. Do not use either for real work. No public installer or production release is declared.
 
-## Source checkout
+## What has been verified
 
-After the import commit is present, use ordinary `git clone https://github.com/RyzovaTech/Mosaic.git`. The complete pinned tracked source trees live in the Mosaic repository itself. No submodule initialization is needed. See [source inventory](docs/upstream-sources.md).
+- Native workspace/document foundation and original editor lifecycle, using synthetic fixtures.
+- Saved Universal Project package, Photo-to-Film Live Linking, Link Navigator and project Shelf/Command Palette.
+- Photo/Film native split layout, saved PNG outputs, copy-only checkpoints, resource policy and dirty-state retention.
+- Accelerated eight-artifact CI with full native regression gates.
 
-## Run
+See [release architecture](docs/m10-release-architecture.md) and [independent QA handoff](docs/m10-independent-qa.md). These features are private integration evidence, not a claim of all-engine production support. Real file dialogs, clipboard/IME, production host migration, broader linking/export/import, persistent recovery and platform installers remain work in progress.
 
-Install a current stable Rust toolchain and the eframe platform build prerequisites. On Debian/Ubuntu see `.github/workflows/ci.yml` for the native development packages. Then:
+## Source checkout and developer verification
 
-```sh
-cargo test -p mosaic-core
-cargo check --workspace --all-targets
-cargo run -p mosaic
-```
+    git clone https://github.com/RyzovaTech/Mosaic.git
+    cd Mosaic
+    python3 scripts/verify_upstream.py
+    cargo test --locked --workspace
+    cargo check --locked --workspace --all-targets
 
-Commit the generated `Cargo.lock` after a successful dependency resolution. CI currently tests Linux only; Windows/macOS builds and GUI smoke checks remain pending. The app uses standalone eframe 0.31.1 as a replaceable shell prototype, not the upstream Craft fork. The declared Rust version is a provisional minimum for the starter, not a verified MSRV.
-
-## What to try
-
-1. Create two Photo tabs, rename them, switch to Film, create another tab.
-2. Return to Photo; its active document should be remembered.
-3. Click a Film document in the shared project registry; the owning workspace should open.
-4. Close an active tab and verify an adjacent tab is selected. Close all tabs and verify the empty state.
-5. Notice that tool controls are intentionally disabled: document tabs contain metadata only, no editable pixels or timeline.
-
-All metadata is session-only. Closing the app loses it. There are no file import/export operations or Live Links in Phase 1. Do not use this build to store real work.
+The root Cargo workspace excludes the seven independent vendored workspaces. No submodule initialization is needed. Native dependencies and external pinned dependencies are still required; see CI configuration and [accelerated native CI](docs/accelerated-native-ci.md). The full Linux native fixture gate is `scripts/prove-unified-native-batch.sh`; use the documented CI prerequisites and isolated synthetic environment, never real files.
 
 ## Layout
 
-- `crates/mosaic-core`: UI-independent workspace/document state with six unit tests.
-- `apps/mosaic`: native shell, nested tabs, contextual disabled tool palette and shared document navigation.
-- `apps/{photocraft,vectorcraft,filmcraft,effectcraft,lightcraft,designcraft,pdfcraft}`: independent vendored upstream source trees.
-- `docs/upstream-sources.md`: exact source pins and independent build boundaries.
-- `docs/integration.md`: upstream integration boundary and Phase 2 acceptance gates.
+- `crates/mosaic-core`: workspace, project, linking, output and resource models.
+- `apps/mosaic`: earlier default shell and separate private native-composition binary.
+- `apps/{photocraft,vectorcraft,filmcraft,effectcraft,lightcraft,designcraft,pdfcraft}`: exact independent upstream source trees.
+- `integration/native-composition`: private native fixture adapters and acceptance driver.
+- [Current machine-readable upstream pins](docs/upstream-pins.json) and [original source provenance](docs/upstream-sources.md).
 
 ## Attribution and licensing
 
-Mosaic is inspired by the independently developed ArtCraft suite. Upstream repositories: https://github.com/storytold and https://github.com/storytold/craft-libs. The seven source projects declare MIT OR Apache-2.0 in their READMEs. Before incorporating code, review the exact pinned license files, third-party asset terms, trademarks and dependency notices. Do not include ArtCraft logos in a modified independent distribution. A license for the new Mosaic code has not been selected by the project owner; this starter deliberately does not add a LICENSE file or purport to relicense upstream code.
+Mosaic is an independent project, not an official ArtCraft product or partnership. Original upstream projects: https://github.com/storytold and https://github.com/storytold/craft-libs. Original source projects declare MIT OR Apache-2.0; preserve all exact original licenses, notices and attribution. Code licensing does not automatically grant brand, logo or asset rights. Mosaic code is intended to use Apache-2.0 per founder direction; formal license/NOTICE and distribution clearance are separate M.11 work, not completed here. No restricted upstream marks may be assumed licensed for redistribution. 
