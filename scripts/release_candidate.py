@@ -137,6 +137,7 @@ def candidate(commit, rollback):
             "change_log_first_parent_max_100": changes,
             "rollback": {"source_commit": rollback, "native_ci": rollback_runs, "binary_available": False},
             "independent_qa": "required-not-performed", "human_approval": "required-not-granted",
+            "legal_review": "blocked-see-docs/legal-review.json",
             "public_release_allowed": False,
             "blockers": ["production native host and file admission", "all-engine link and export adapters",
                          "persistent recovery and platform validation", "license and brand clearance",

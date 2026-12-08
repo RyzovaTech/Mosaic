@@ -7,3 +7,4 @@ exclude = ["apps/photocraft", "apps/vectorcraft", "apps/filmcraft", "apps/effect
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
+license = "Apache-2.0"

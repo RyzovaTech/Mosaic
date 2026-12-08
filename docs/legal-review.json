@@ -1,0 +1,422 @@
+{
+  "schema": 1,
+  "review_base": "99dfff2916ad2b266cfde006602a8599cab9e20a",
+  "mosaic_owned_code_license": "Apache-2.0",
+  "source_inventory": [
+    {
+      "engine": "photocraft",
+      "source_tree": "05a19c3f8b93d839f07c2730888c4ff7a6ff710b",
+      "required_notices": {
+        "LICENSE-APACHE": "f433b1a53f5b830a205fd2df78e2b34974656c7b",
+        "LICENSE-MIT": "68facca4cf24f653b6656bccd8a31609deea88c8",
+        "NOTICE": "39c43f04c4caf2020a736783273c9466b6602117",
+        "docs/brand/LICENSE-brand.txt": "37b5db8b5b0237415f2b1303b994d73da2a26ff8",
+        "assets/app-icon/LICENSE.txt": "b28ccee01c4214cddf002f371b854bf309405aed"
+      },
+      "restricted_brand_files": [
+        {
+          "path": "docs/brand/artcraft-logo-white.png",
+          "blob": "8cfb31d940f6663ecaf93da2bc04c5904704b4af"
+        },
+        {
+          "path": "docs/brand/artcraft-logo-white.svg",
+          "blob": "4af80f757045619475435b3ec52dbf5ed6d15cf7"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.png",
+          "blob": "a4d1544caa4c8b8dae14e1d10d79afa197261e3b"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.svg",
+          "blob": "d63f3eae1b78ec78c2d3c95ce697d2330446cf73"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.png",
+          "blob": "27664bc119d2b485ba6fee213ee749df658ab508"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.svg",
+          "blob": "6394353783591b1bd88b4376cbd890ffe16b2077"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.png",
+          "blob": "dbb3dc08955f8214561c7922730e78266600aa36"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.svg",
+          "blob": "72e191f8ab8a4e142c2ee860bc21ee3e074723fc"
+        }
+      ],
+      "declared_icon_license": "MIT OR Apache-2.0",
+      "brand_review": "restricted-unresolved"
+    },
+    {
+      "engine": "vectorcraft",
+      "source_tree": "8e3694458a557dfa30e575997153398419f28d40",
+      "required_notices": {
+        "LICENSE-APACHE": "f433b1a53f5b830a205fd2df78e2b34974656c7b",
+        "LICENSE-MIT": "ac0ca44a4bfdf33240b8a5bcc76ae3b8df5ac388",
+        "NOTICE": "4d7c8137967609b0a60cf886fe0c826892a244de",
+        "docs/brand/LICENSE-brand.txt": "35d0184b4009519105ff9f75b86bee4720d17fba",
+        "assets/app-icon/LICENSE.txt": "484ebbc3d52da4e0b0e3a57fb73a9c1affc91d64"
+      },
+      "restricted_brand_files": [
+        {
+          "path": "docs/brand/artcraft-logo-white.png",
+          "blob": "8cfb31d940f6663ecaf93da2bc04c5904704b4af"
+        },
+        {
+          "path": "docs/brand/artcraft-logo-white.svg",
+          "blob": "4af80f757045619475435b3ec52dbf5ed6d15cf7"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.png",
+          "blob": "a4d1544caa4c8b8dae14e1d10d79afa197261e3b"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.svg",
+          "blob": "d63f3eae1b78ec78c2d3c95ce697d2330446cf73"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.png",
+          "blob": "27664bc119d2b485ba6fee213ee749df658ab508"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.svg",
+          "blob": "6394353783591b1bd88b4376cbd890ffe16b2077"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.png",
+          "blob": "dbb3dc08955f8214561c7922730e78266600aa36"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.svg",
+          "blob": "72e191f8ab8a4e142c2ee860bc21ee3e074723fc"
+        }
+      ],
+      "declared_icon_license": "MIT OR Apache-2.0",
+      "brand_review": "restricted-unresolved"
+    },
+    {
+      "engine": "filmcraft",
+      "source_tree": "f4fbccc95bb4eb9a5716371ea87545269a10720d",
+      "required_notices": {
+        "LICENSE-APACHE": "f433b1a53f5b830a205fd2df78e2b34974656c7b",
+        "LICENSE-MIT": "458ff62022ecffd3e32cf31895c96bd79e89875f",
+        "NOTICE": "92f248744dd246b2487106c5a8516e6b36948896",
+        "docs/brand/LICENSE-brand.txt": "8f0dcfc57615e7211a83ef870ef0c84cd2a3a3da",
+        "assets/app-icon/LICENSE.txt": "090de10c39f09f8527189226018783786f6e6115"
+      },
+      "restricted_brand_files": [
+        {
+          "path": "docs/brand/artcraft-logo-white.png",
+          "blob": "8cfb31d940f6663ecaf93da2bc04c5904704b4af"
+        },
+        {
+          "path": "docs/brand/artcraft-logo-white.png.attribution",
+          "blob": "7695290acf8c3540dd4c0240be2af4f08328a074"
+        },
+        {
+          "path": "docs/brand/artcraft-logo-white.svg",
+          "blob": "4af80f757045619475435b3ec52dbf5ed6d15cf7"
+        },
+        {
+          "path": "docs/brand/artcraft-logo-white.svg.attribution",
+          "blob": "5800e4f1071e6e8f913f20cfb63b29da64da4617"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.png",
+          "blob": "a4d1544caa4c8b8dae14e1d10d79afa197261e3b"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.png.attribution",
+          "blob": "4c69034a5fca50a5172a5892d1b8d98426f4bd35"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.svg",
+          "blob": "d63f3eae1b78ec78c2d3c95ce697d2330446cf73"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.svg.attribution",
+          "blob": "5241ebee73164bf27dee20496df824f951e3e403"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.png",
+          "blob": "27664bc119d2b485ba6fee213ee749df658ab508"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.png.attribution",
+          "blob": "2f4c80df8ef44714c99c2b05ab05655af4337327"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.svg",
+          "blob": "6394353783591b1bd88b4376cbd890ffe16b2077"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.svg.attribution",
+          "blob": "749c029093db88610d0b275f05f9cecc000e2e66"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.png",
+          "blob": "dbb3dc08955f8214561c7922730e78266600aa36"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.png.attribution",
+          "blob": "7c3f0eb4c07bf95de50f7d3319229c14deefa0ae"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.svg",
+          "blob": "72e191f8ab8a4e142c2ee860bc21ee3e074723fc"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.svg.attribution",
+          "blob": "165c04e493eec26d067a9612b796911c8df65073"
+        }
+      ],
+      "declared_icon_license": "MIT OR Apache-2.0",
+      "brand_review": "restricted-unresolved"
+    },
+    {
+      "engine": "effectcraft",
+      "source_tree": "77444186ba9aca2815127e339db54040630acda5",
+      "required_notices": {
+        "LICENSE-APACHE": "ade750b16ba50a06c955c07a75f5f82bdd3c5331",
+        "LICENSE-MIT": "86fac3264fc208be9a207c64c7d970506bc657c7",
+        "NOTICE": "efb0eb7cd7d4833cb53fa4dc1d0c575fdfbb85ca",
+        "docs/brand/LICENSE-brand.txt": "bebdd7b2086abe155cf64c873f31212af51cff6b",
+        "assets/app-icon/LICENSE.txt": "5fdd611e989cfab51d86e75fe0805f3d0c603d02"
+      },
+      "restricted_brand_files": [
+        {
+          "path": "docs/brand/artcraft-logo-white.png",
+          "blob": "8cfb31d940f6663ecaf93da2bc04c5904704b4af"
+        },
+        {
+          "path": "docs/brand/artcraft-logo-white.png.attribution",
+          "blob": "16be873aa08f12f2c47453c471961d3806ed820b"
+        },
+        {
+          "path": "docs/brand/artcraft-logo-white.svg",
+          "blob": "4af80f757045619475435b3ec52dbf5ed6d15cf7"
+        },
+        {
+          "path": "docs/brand/artcraft-logo-white.svg.attribution",
+          "blob": "973ff5ed7484d4ac8c81bd8390abfc885a79bfe6"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.png",
+          "blob": "a4d1544caa4c8b8dae14e1d10d79afa197261e3b"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.png.attribution",
+          "blob": "4ebbd06f85dba97396982db85922cac55eea097e"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.svg",
+          "blob": "d63f3eae1b78ec78c2d3c95ce697d2330446cf73"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.svg.attribution",
+          "blob": "0f88822659413538ff7296030864b2ce9ec4664f"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.png",
+          "blob": "27664bc119d2b485ba6fee213ee749df658ab508"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.png.attribution",
+          "blob": "2cac9a9e419a1449f141905b35bd0833229b5132"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.svg",
+          "blob": "6394353783591b1bd88b4376cbd890ffe16b2077"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.svg.attribution",
+          "blob": "5c1620733955d47347813c805b1995caf507d220"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.png",
+          "blob": "dbb3dc08955f8214561c7922730e78266600aa36"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.png.attribution",
+          "blob": "f68029fc4710ad97eef19920f0b07ab8a78f5e3d"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.svg",
+          "blob": "72e191f8ab8a4e142c2ee860bc21ee3e074723fc"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.svg.attribution",
+          "blob": "2beb3263aec3551ef9ccd8ba6f6d59e2baa31335"
+        }
+      ],
+      "declared_icon_license": "MIT OR Apache-2.0",
+      "brand_review": "restricted-unresolved"
+    },
+    {
+      "engine": "lightcraft",
+      "source_tree": "9ae0547062a962439ea2570e0a10fa114b541b40",
+      "required_notices": {
+        "LICENSE-APACHE": "f433b1a53f5b830a205fd2df78e2b34974656c7b",
+        "LICENSE-MIT": "d050b29c63de85bfd6eb683fb27245b9dbbe80e3",
+        "NOTICE": "2a7431a0d3a1739cc23f6dac43c46ff412807a81",
+        "docs/brand/LICENSE-brand.txt": "d793de0be548bcb828bf7caf26a813100b6fa5a4",
+        "assets/app-icon/LICENSE.txt": "23da456b26bf7b598b40bfcd7dd4d5e778d5e926"
+      },
+      "restricted_brand_files": [
+        {
+          "path": "docs/brand/artcraft-logo-white.png",
+          "blob": "8cfb31d940f6663ecaf93da2bc04c5904704b4af"
+        },
+        {
+          "path": "docs/brand/artcraft-logo-white.svg",
+          "blob": "4af80f757045619475435b3ec52dbf5ed6d15cf7"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.png",
+          "blob": "a4d1544caa4c8b8dae14e1d10d79afa197261e3b"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.svg",
+          "blob": "d63f3eae1b78ec78c2d3c95ce697d2330446cf73"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.png",
+          "blob": "27664bc119d2b485ba6fee213ee749df658ab508"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.svg",
+          "blob": "6394353783591b1bd88b4376cbd890ffe16b2077"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.png",
+          "blob": "dbb3dc08955f8214561c7922730e78266600aa36"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.svg",
+          "blob": "72e191f8ab8a4e142c2ee860bc21ee3e074723fc"
+        }
+      ],
+      "declared_icon_license": "MIT OR Apache-2.0",
+      "brand_review": "restricted-unresolved"
+    },
+    {
+      "engine": "designcraft",
+      "source_tree": "00d5991af78d935b0d77f51cf4cabf3b1621001b",
+      "required_notices": {
+        "LICENSE-APACHE": "f433b1a53f5b830a205fd2df78e2b34974656c7b",
+        "LICENSE-MIT": "cb4104315291e51e47bcbee0b6008429dd2c8113",
+        "NOTICE": "3b19745faaf64e6f02c1ed6af76a7589e97a0e43",
+        "docs/brand/LICENSE-brand.txt": "6319613cf085e28b5b0a9cbedb59772b000681b2",
+        "assets/app-icon/LICENSE.txt": "2c9c2dda8a3e2840b949a28ef054127cba31be7c"
+      },
+      "restricted_brand_files": [
+        {
+          "path": "docs/brand/artcraft-logo-white.png",
+          "blob": "8cfb31d940f6663ecaf93da2bc04c5904704b4af"
+        },
+        {
+          "path": "docs/brand/artcraft-logo-white.svg",
+          "blob": "4af80f757045619475435b3ec52dbf5ed6d15cf7"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.png",
+          "blob": "a4d1544caa4c8b8dae14e1d10d79afa197261e3b"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.svg",
+          "blob": "d63f3eae1b78ec78c2d3c95ce697d2330446cf73"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.png",
+          "blob": "27664bc119d2b485ba6fee213ee749df658ab508"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.svg",
+          "blob": "6394353783591b1bd88b4376cbd890ffe16b2077"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.png",
+          "blob": "dbb3dc08955f8214561c7922730e78266600aa36"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.svg",
+          "blob": "72e191f8ab8a4e142c2ee860bc21ee3e074723fc"
+        }
+      ],
+      "declared_icon_license": "MIT OR Apache-2.0",
+      "brand_review": "restricted-unresolved"
+    },
+    {
+      "engine": "pdfcraft",
+      "source_tree": "8e56343ba27d24695ac53139bfb1d051fa18dd5d",
+      "required_notices": {
+        "LICENSE-APACHE": "f433b1a53f5b830a205fd2df78e2b34974656c7b",
+        "LICENSE-MIT": "d2c0cd3fbf0f4285fb1f521159163695c0e1e0d8",
+        "NOTICE": "2c408b1a11bc4542ef97c1bf00c3ab8f3562190c",
+        "docs/brand/LICENSE-brand.txt": "1d2c4ef73a9b5b11e4a74c4a7a35d82b822e165e",
+        "assets/app-icon/LICENSE.txt": "1480a31c5189f3c7aee289e9330431e40de30435"
+      },
+      "restricted_brand_files": [
+        {
+          "path": "docs/brand/artcraft-logo-white.png",
+          "blob": "8cfb31d940f6663ecaf93da2bc04c5904704b4af"
+        },
+        {
+          "path": "docs/brand/artcraft-logo-white.svg",
+          "blob": "4af80f757045619475435b3ec52dbf5ed6d15cf7"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.png",
+          "blob": "a4d1544caa4c8b8dae14e1d10d79afa197261e3b"
+        },
+        {
+          "path": "docs/brand/artcraft-logo.svg",
+          "blob": "d63f3eae1b78ec78c2d3c95ce697d2330446cf73"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.png",
+          "blob": "27664bc119d2b485ba6fee213ee749df658ab508"
+        },
+        {
+          "path": "docs/brand/artcraft-mark-black.svg",
+          "blob": "6394353783591b1bd88b4376cbd890ffe16b2077"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.png",
+          "blob": "dbb3dc08955f8214561c7922730e78266600aa36"
+        },
+        {
+          "path": "docs/brand/artcraft-mark.svg",
+          "blob": "72e191f8ab8a4e142c2ee860bc21ee3e074723fc"
+        }
+      ],
+      "declared_icon_license": "MIT OR Apache-2.0",
+      "brand_review": "restricted-unresolved"
+    }
+  ],
+  "locked_dependency_blobs": {
+    "Cargo.lock": "ce315036e9bf3771f7ed5fb12c84d9864d82e532",
+    "apps/photocraft/Cargo.lock": "eac136addebfeb06d6d7fee1de0b0414ffda128e",
+    "apps/vectorcraft/Cargo.lock": "520647b95db734a73538e6542e623a3fd589e4a6",
+    "apps/filmcraft/Cargo.lock": "3b0968eb3069ffd420314fc547f57e9af0811935",
+    "apps/effectcraft/Cargo.lock": "568e9f11f0cb5e49901dad46297054b089a5619c",
+    "apps/lightcraft/Cargo.lock": "3f0e6925555a89855177e4df0d8d83fae44f1ef3",
+    "apps/designcraft/Cargo.lock": "b77607498c263c2aaca3ded8f62e4222f10923b6",
+    "apps/pdfcraft/Cargo.lock": "1febcc137a37808afe8d10879b714b4577395b26"
+  },
+  "repository_visibility_observed": "public",
+  "distribution_status": "blocked",
+  "clearance": {
+    "brand_permission": "not-established",
+    "public_source_exposure": "unresolved",
+    "asset_rights": "incomplete",
+    "dependency_license_obligations": "incomplete",
+    "artifact_sbom": "not-generated",
+    "distribution_notice_bundle": "not-generated",
+    "founder_release_approval": "not-granted"
+  },
+  "notes": "Exact source/notice inventory only. No clearance implied. Re-review any changed source pin or lockfile."
+}
