@@ -6,58 +6,28 @@ chmod 700 "$scratch"
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch/bins" "$scratch/runtime" "$scratch/preflight"
 cd "$root"
-CARGO_TARGET_DIR="$scratch/root-target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo +1.100.0 build --locked -p mosaic --bin mosaic-native-composition
-cp "$scratch/root-target/debug/mosaic-native-composition" "$scratch/host"
-rm -rf "$scratch/root-target"
+# Same test path for independently verified artifacts or explicit cold fallback.
+prebuilt="${MOSAIC_PREBUILT_DIR:-}"
+build_or_stage() {
+  local target="$1" destination="$2"
+  if [[ -n "$prebuilt" ]]; then
+    test -f "$prebuilt/$target" && test -x "$prebuilt/$target"
+    cp "$prebuilt/$target" "$destination"
+  else
+    local output="$scratch/build-$target"
+    mkdir "$output"
+    bash "$root/scripts/build-native-peer.sh" "$target" "$output"
+    cp "$output/binary" "$destination"
+    rm -rf -- "$output"
+  fi
+  chmod 700 "$destination"
+}
+build_or_stage host "$scratch/host"
 export MOSAIC_PRIVATE_XVFB=1 WGPU_BACKEND=vulkan
 timeout 120s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/preflight" --chooser-only 2>&1 | tee "$scratch/preflight.log"
 grep -Fx MOSAIC_R12_NATIVE_CHOOSER_PREFLIGHT_PASS "$scratch/preflight.log"
-build_peer() (
-  engine="$1"
-  cd "$root/apps/$engine"
-  example="apps/$engine/examples"
-  entry="$example/mosaic_composition_batch.rs"
-  module="$example/mosaic_composition"
-  test ! -e "$entry" && test ! -e "$module"
-  created=0
-  if [[ ! -d "$example" ]]; then mkdir "$example"; created=1; fi
-  cleanup() {
-    rm -f -- "$entry"
-    rm -rf -- "$module" "$scratch/target-$engine" "$scratch/i18n-$engine"
-    if [[ "$created" == 1 ]]; then rmdir "$example"; fi
-  }
-  trap cleanup EXIT
-  mkdir "$module"
-  cp "$root/crates/mosaic-core/src/workspace.rs" "$module/workspace.rs"
-  cp "$root/crates/mosaic-core/src/document_service.rs" "$module/document_service.rs"
-  cp "$root/crates/mosaic-core/src/file_admission.rs" "$module/file_admission.rs"
-  cp "$root/crates/mosaic-core/src/native_document_flow.rs" "$module/native_document_flow.rs"
-  cp "$root/crates/mosaic-core/src/save_publication.rs" "$module/save_publication.rs"
-  cp "$root/integration/native-composition/batch-$engine.rs" "$module/editor.rs"
-  python3 - "$root/integration/native-composition/batch-peer.rs" "$entry" "$engine" <<'PY'
-import pathlib,sys
-src,out,engine=sys.argv[1:]
-hook="fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>){" if engine in ("lightcraft","pdfcraft") else "fn on_exit(&mut self){"
-pathlib.Path(out).write_text(pathlib.Path(src).read_text().replace("EXIT_HOOK",hook))
-PY
-  export CARGO_TARGET_DIR="$scratch/target-$engine"
-  export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=2 PHOTOCRAFT_NO_PRINT=1
-  unset CRAFT_I18N_DIR CRAFT_I18N_REQUIRED
-  if [[ -f craft-i18n.rev ]]; then
-    rev="$(tr -d '[:space:]' < craft-i18n.rev)"
-    [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
-    git init -q "$scratch/i18n-$engine"
-    git -C "$scratch/i18n-$engine" fetch --no-tags --depth=1 https://github.com/storytold/craft-i18n.git "$rev"
-    git -C "$scratch/i18n-$engine" checkout --detach FETCH_HEAD
-    [[ "$(git -C "$scratch/i18n-$engine" rev-parse HEAD)" == "$rev" ]]
-    export CRAFT_I18N_DIR="$scratch/i18n-$engine" CRAFT_I18N_REQUIRED=1
-  fi
-  cargo +1.100.0 build --locked -p "$engine" --example mosaic_composition_batch
-  cp "$CARGO_TARGET_DIR/debug/examples/mosaic_composition_batch" "$scratch/bins/$engine"
-  chmod 700 "$scratch/bins/$engine"
-)
 for engine in photocraft filmcraft; do
-  build_peer "$engine"
+  build_or_stage "$engine" "$scratch/bins/$engine"
   echo "MOSAIC_R12_LOCKED_PEER_BUILD_PASS $engine"
 done
 mkdir "$scratch/menu-preflight"
@@ -95,7 +65,7 @@ grep -Fx MOSAIC_M4_SNAPSHOT_INDEPENDENT_PASS "$scratch/native-link.log"
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/native-link.log"
 echo MOSAIC_M4_NATIVE_LINK_GATE_PASS
 for engine in vectorcraft effectcraft lightcraft designcraft pdfcraft; do
-  build_peer "$engine"
+  build_or_stage "$engine" "$scratch/bins/$engine"
   echo "MOSAIC_R12_LOCKED_PEER_BUILD_PASS $engine"
 done
 mkdir "$scratch/m1"

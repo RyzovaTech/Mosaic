@@ -1,0 +1,13 @@
+# CI.1–CI.8 — accelerated native verification
+
+The M4 reference run 47832100677 took 3h 50m 33s. Seven peers compiled serially. The new workflow uses eight isolated standard hosted Ubuntu 24.04 jobs (host plus seven original engines), with an unchanged sequential Xvfb regression gate after all eight jobs succeed. Parallelism is subject to repository limits. No test marker, timeout assertion, or native peer command removed; only build scheduling and binary handoff changed.
+
+* CI.1: matrix max-parallel 8, fail-fast false.
+* CI.2–3: exact binary cache (not Cargo target-directory cache), short-lived same-run artifacts. Cache key uses tracked build inputs, lockfiles, all staged adapter sources, workflow/build scripts, Rust/compiler versions, runner image and installed native packages. No restore-key fallback. Cache miss or forced cold mode compiles with the original locked build commands. A corrupted exact cache fails closed; cold mode is the recovery path.
+* CI.4: SHA-256 payload digest, tracked source key, target name, same-run receipt with current Git commit and run ID, eight-artifact completeness, dynamic library check. These are consistency checks, not cryptographic build attestations. Trusted repository push/workflow_dispatch only, read-only repository token, no fork PR artifact execution.
+* CI.5: existing Shell CI and original source inventory remain fast independent checks.
+* CI.6: original full runtime script still requires all seven native peers and all R12–M4 markers. Sequential fallback is explicit workflow_dispatch mode; it never converts a failing parallel gate into success.
+* CI.7: exact key invalidation on changed source/config/toolchain/runner image/package versions; cache only binary and small manifest, no credentials, private data or arbitrary cache fallback. Main push warms default-branch cache; feature branch cache may not be reusable by sibling branches. GitHub eviction or image updates can force cold builds.
+* CI.8: cold mode skips cache restore/save; cached mode verifies exact cache payload before staging. Actual cold/warm elapsed time and cache hit rates must be measured after successful remote runs. This PR starts the first run; no claimed measured acceleration yet.
+
+Artifacts carry synthetic test executables, not user-facing release installers. Cache keys are conservative and may miss after unrelated common build changes. Build-time environment fingerprints can differ between runner images; runtime checks confirm loader dependencies, not equivalence of every OS behavior. Standard GitHub-hosted public-repo jobs only; no paid larger runner or infrastructure. Artifact retention one day. All original source trees and Cargo lockfiles unchanged.
