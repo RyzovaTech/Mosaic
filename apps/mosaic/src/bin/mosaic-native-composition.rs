@@ -11,6 +11,7 @@ use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRe
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use mosaic_core::native_ui::{parse_native_tabs,FocusOwner,focus_owner};
 use mosaic_core::{live_linking::{Coordinator,Ticket,Completion,Fault as LinkFault},universal_project::{UniversalProject,NodeId,LinkId,LinkMode,Representation}};
+use mosaic_core::output_center::{History,Readiness,package_readiness,native_frame_readiness,publish_package_png,publish_saved_png};
 use mosaic_core::split_view::{Axis as SplitAxis,Split,Rect as SplitRect};
 use mosaic_core::shelf::{Shelf,Filter as ShelfFilter,Command as ShelfCommand,Context as ShelfContext,commands as shelf_commands};
 use mosaic_core::link_navigator::{Navigator,Route,ConnectionView,Direction,route_status};
@@ -97,7 +98,7 @@ struct Host{
     saved:SessionManifest,restore_queue:Vec<Workspace>,restore_active:Option<Workspace>,restore_running:bool,
     project_mode:ProjectMode,project_message:String,
     link:Option<LinkFixture>,navigator:Option<Navigator>,
-    input_frame:u64,split:Option<Split>,
+    input_frame:u64,split:Option<Split>,output_open:bool,history:History,output_message:String,output_count:u64,restore_count:u64,
     shelf:Shelf,shelf_open:bool,shelf_query:String,shelf_filter:ShelfFilter,shelf_selected:Option<NodeId>,palette:bool,shelf_focus:bool,
 }
 impl Host{
@@ -127,7 +128,7 @@ impl Host{
             assert!(restore_active.is_some());
         }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,input_frame:0,split:None,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,input_frame:0,split:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -215,13 +216,13 @@ impl Host{
     }
     fn set_page(&mut self,page:Page){
         if self.split.is_some_and(|s|!matches!(page,Page::Editor(w) if s.contains(w))){self.split=None;}
-        self.chrome.focus(page).unwrap();self.chooser=false;self.navigator=None;self.shelf_open=false;self.focus_needed=true;
+        self.chrome.focus(page).unwrap();self.chooser=false;self.navigator=None;self.shelf_open=false;self.output_open=false;self.focus_needed=true;
     }
     fn region_part(&self,part:SplitRect)->Region{
         Region{x:self.region.x+i16::try_from(part.x).unwrap(),y:self.region.y+i16::try_from(part.y).unwrap(),w:part.w,h:part.h}
     }
     fn observe_split_focus(&mut self){
-        if self.focus_needed||self.pending.is_some()||self.chooser||self.navigator.is_some()||self.shelf_open{return;}
+        if self.focus_needed||self.pending.is_some()||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open{return;}
         let Some(split)=self.split else{return};
         // Adopt only a real X11 focus transition to a ready member of this pair.
         // Pointer delivery itself remains native; no synthetic input forwarding.
@@ -261,7 +262,7 @@ impl Host{
         }
     }
     fn sync_surfaces(&mut self){
-        let active=self.active();let navigator_open=self.navigator.is_some()||self.shelf_open;
+        let active=self.active();let navigator_open=self.navigator.is_some()||self.shelf_open||self.output_open;
         let split=self.split.and_then(|s|s.partition(self.region.w,self.region.h).map(|p|(s,self.region_part(p.first),self.region_part(p.second))));
         if self.split.is_some()&&split.is_none(){self.split=None;self.focus_needed=true;}
         let mut focused=None;let mut native_focus=None;
@@ -309,7 +310,7 @@ impl Host{
     // Only explicit private fixture publication can create this connection.
     // Native target updates are admitted on activation, never broadcast.
     fn link_step(&mut self){
-        if self.pending.is_some()||self.chooser||self.navigator.is_some()||self.shelf_open||self.active()!=Some(Workspace::Film){return;}
+        if self.pending.is_some()||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.active()!=Some(Workspace::Film){return;}
         let Some(l)=self.link.as_mut() else{return};
         if l.blocked||l.inflight.is_some()||l.coordinator.unknown(){return;}
         let revision=l.coordinator.graph().node(l.photo).unwrap().revision();
@@ -340,10 +341,31 @@ impl Host{
             can_link:self.dir.join("link-fixture").is_file()&&self.link.is_none()&&self.can_publish_artwork()}
     }
     fn show_shelf(&mut self,palette:bool){
-        self.navigator=None;self.chooser=false;self.shelf_open=true;self.palette=palette;
+        self.navigator=None;self.chooser=false;self.output_open=false;self.shelf_open=true;self.palette=palette;
         self.shelf_query.clear();self.shelf_filter=ShelfFilter::All;self.shelf_selected=None;
         self.shelf_focus=true;self.focus_needed=true;
         if let ProjectMode::Project(p)=&self.project_mode{self.shelf.bind(p.project());}
+    }
+    fn linked_frame(&self)->(Readiness,Option<PathBuf>){
+        let Some(l)=self.link.as_ref()else{return (Readiness::Unsupported,None)};
+        // Only a committed M4 frame paired with a live applied revision. Never
+        // describe this as the current unsaved editor render.
+        let Some(link)=l.coordinator.graph().link(l.link)else{return (Readiness::Unsupported,None)};
+        if link.mode()!=LinkMode::Live{return (Readiness::Unsupported,None);}
+        let rev=link.applied_revision();
+        let path=self.dir.join(format!("filmcraft/program-{rev}.png"));
+        let source=self.dir.join(format!("linked-assets/revision-{rev}/artwork.png"));
+        let saved=self.dir.join(format!("filmcraft/linked-{rev}.fcproj"));
+        let present=rev>0&&[&path,&source,&saved].iter().all(|p|fs::symlink_metadata(p).is_ok_and(|m|m.file_type().is_file()));
+        let ready=native_frame_readiness(l.coordinator.graph(),l.film,present,l.blocked||l.coordinator.unknown()||self.pending.is_some());
+        (ready,(ready==Readiness::Ready).then_some(path))
+    }
+    fn output_readiness(&self)->Readiness{
+        match &self.project_mode{
+            ProjectMode::Project(p) if self.peers.is_empty()&&self.pending.is_none()=>package_readiness(p),
+            ProjectMode::Project(_)=>Readiness::BusyOrUnknown,
+            ProjectMode::Standalone=>self.linked_frame().0,
+        }
     }
     fn connection_view(&self)->Option<ConnectionView>{
         let l=self.link.as_ref()?;
@@ -396,7 +418,7 @@ impl Host{
         println!("MOSAIC_NATIVE_LINK_REVISION_PASS {revision}");
     }
     fn request(&mut self,ctx:&egui::Context){
-        if self.pending.is_some()||self.navigator.is_some()||self.shelf_open{return;}
+        if self.pending.is_some()||self.navigator.is_some()||self.shelf_open||self.output_open{return;}
         let Some(req)=bounded(&self.dir,"request",64) else{return};
         let (seq,op)=parse_request(&req);
         if seq==self.last_request{return;}
@@ -515,7 +537,7 @@ impl eframe::App for Host{
                 }
                 let r=ui.add_enabled(self.peers.len()<Workspace::ALL.len()&&self.pending.is_none(),egui::Button::new("+ Workspace"));record(&mut layout,"plus",&r,ppp);
                 if r.clicked(){
-                    self.chooser=!self.chooser;self.navigator=None;self.shelf_open=false;self.split=None;
+                    self.chooser=!self.chooser;self.navigator=None;self.shelf_open=false;self.output_open=false;self.split=None;
                     // The host owns chooser input while it is visible. Do not
                     // let the currently selected peer retain keyboard focus.
                     self.focus_needed=true;
@@ -528,15 +550,17 @@ impl eframe::App for Host{
                     if r.clicked(){self.show_shelf(true);}
                     let r=ui.add_enabled(self.pending.is_none()&&matches!(self.project_mode,ProjectMode::Project(_)),egui::Button::new("Shelf"));record(&mut layout,"asset_shelf",&r,ppp);
                     if r.clicked(){self.show_shelf(false);}
+                    let r=ui.add_enabled(self.pending.is_none()&&(matches!(self.project_mode,ProjectMode::Project(_))||self.link.is_some()),egui::Button::new("Outputs"));record(&mut layout,"output_center",&r,ppp);
+                    if r.clicked(){self.output_open=true;self.shelf_open=false;self.navigator=None;self.chooser=false;self.focus_needed=true;self.output_message.clear();}
                 });
             }
             if self.dir.join("link-fixture").is_file(){
-                let available=self.can_publish_artwork()&&self.navigator.is_none()&&!self.shelf_open;
+                let available=self.can_publish_artwork()&&self.navigator.is_none()&&!self.shelf_open&&!self.output_open;
                 ui.horizontal_wrapped(|ui|{
                     let r=ui.add_enabled(self.pending.is_none(),egui::Button::new("Links"));record(&mut layout,"link_navigator",&r,ppp);
                     if r.clicked(){
                         self.navigator=if self.navigator.is_some(){None}else{Some(Navigator::new(self.active().unwrap_or(Workspace::Photo)))};
-                        self.chooser=false;self.shelf_open=false;self.focus_needed=true;
+                        self.chooser=false;self.shelf_open=false;self.output_open=false;self.focus_needed=true;
                     }
                     let r=ui.add_enabled(available,egui::Button::new(if self.link.is_none(){"Link to Film"}else{"Publish changes"}));record(&mut layout,"publish_artwork",&r,ppp);
                     if r.clicked(){chrome_publish=Some(if self.link.is_none(){1}else{2});}
@@ -552,7 +576,7 @@ impl eframe::App for Host{
             }
             // Private native split controls; no extra native top-level window.
             if self.dir.join("link-fixture").is_file(){
-                let idle=self.pending.is_none()&&!self.chooser&&self.navigator.is_none()&&!self.shelf_open;
+                let idle=self.pending.is_none()&&!self.chooser&&self.navigator.is_none()&&!self.shelf_open&&!self.output_open;
                 if let Some(mut s)=self.split{
                     if !self.peers.iter().any(|p|p.w==s.first&&p.ready)||!self.peers.iter().any(|p|p.w==s.second&&p.ready){self.split=None;self.focus_needed=true;}
                     else{
@@ -624,13 +648,76 @@ impl eframe::App for Host{
             self.show_shelf(true);
             println!("MOSAIC_M6_CHROME_SHORTCUT_ADMITTED");
         }
+        if self.output_open&&ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.output_open=false;self.focus_needed=true;}
         if self.shelf_open&&ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.shelf_open=false;self.focus_needed=true;}
         if self.navigator.is_some()&&ctx.input(|i|i.key_pressed(egui::Key::Escape)){
             self.navigator=None;self.focus_needed=true;
         }
         egui::CentralPanel::default().show(ctx,|ui|{
             self.region=Region::from_rect(ui.max_rect(),ppp);
-            if self.shelf_open{
+            if self.output_open{
+                ui.horizontal(|ui|{
+                    ui.heading("Output Center");
+                    let r=ui.button("Back");record(&mut layout,"output_back",&r,ppp);
+                    if r.clicked(){self.output_open=false;self.focus_needed=true;}
+                });
+                let readiness=self.output_readiness();
+                ui.label(format!("Saved output readiness: {readiness:?}"));
+                ui.label("Only committed native files. No unsaved editor state is exported.");
+                if let ProjectMode::Project(p)=&self.project_mode{
+                    for w in Workspace::ALL{ui.label(format!("{} • {} saved document(s)",w.name(),p.documents(w).len()));}
+                    for id in p.assets(Some(AssetKind::Raster)){
+                        let r=ui.add_enabled(readiness==Readiness::Ready,egui::Button::new("Publish saved native PNG"));record(&mut layout,&format!("output_png_{}",id.value()),&r,ppp);
+                        if r.clicked(){
+                            let path=self.dir.join(format!("output-{}.png",self.output_count+1));
+                            match publish_package_png(p,id,&path){
+                                Ok(())=>{self.output_count+=1;self.output_message="PNG published".into();},
+                                Err(e)=>self.output_message=format!("Output refused: {e}"),
+                            }
+                        }
+                    }
+                    let r=ui.add_enabled(readiness==Readiness::Ready,egui::Button::new("Create checkpoint"));record(&mut layout,"checkpoint_create",&r,ppp);
+                    if r.clicked(){match self.history.capture(p,&self.dir){
+                        Ok(n)=>self.output_message=format!("Checkpoint {n} saved"),
+                        Err(e)=>self.output_message=format!("Checkpoint refused: {e}"),
+                    }}
+                    let r=ui.add_enabled(readiness==Readiness::Ready,egui::Button::new("Copy portable project"));record(&mut layout,"output_portable",&r,ppp);
+                    if r.clicked(){
+                        match p.copy_portable(&self.dir.join("output-portable-project")){
+                            Ok(_)=>self.output_message="Portable project saved".into(),
+                            Err(e)=>self.output_message=format!("Copy refused: {e}"),
+                        }
+                    }
+                    ui.separator();ui.label("Checkpoint history • restore to a new copy");
+                    for rev in self.history.entries().iter().filter(|v|v.project==p.project().id()){
+                        ui.horizontal(|ui|{
+                            ui.label(format!("Checkpoint {} • graph epoch {}",rev.number,rev.epoch));
+                            let r=ui.add_enabled(self.peers.is_empty()&&self.pending.is_none(),egui::Button::new("Restore copy"));record(&mut layout,&format!("checkpoint_restore_{}",rev.number),&r,ppp);
+                            if r.clicked(){
+                                let dest=self.dir.join(format!("restored-checkpoint-{}",self.restore_count+1));
+                                match self.history.restore_copy(p.project().id(),rev.number,&dest){
+                                    Ok(_)=>{self.restore_count+=1;self.output_message="Checkpoint restored to a new package".into();},
+                                    Err(e)=>self.output_message=format!("Restore refused: {e}"),
+                                }
+                            }
+                        });
+                    }
+                }else{
+                    let (_,path)=self.linked_frame();
+                    let r=ui.add_enabled(path.is_some(),egui::Button::new("Publish committed Film preview PNG"));record(&mut layout,"output_film_frame",&r,ppp);
+                    if r.clicked(){
+                        if let Some(path)=path{
+                            let dest=self.dir.join(format!("output-{}.png",self.output_count+1));
+                            match publish_saved_png(&path,&dest,Workspace::Film){
+                                Ok(())=>{self.output_count+=1;self.output_message="Committed Film frame published".into();},
+                                Err(e)=>self.output_message=format!("Output refused: {e}"),
+                            }
+                        }
+                    }
+                    ui.label("Linked saved frame only. Full video export is not enabled.");
+                }
+                ui.label(&self.output_message);
+            }else if self.shelf_open{
                 ui.horizontal(|ui|{
                     ui.heading(if self.palette{"Command Palette"}else{"Project Shelf"});
                     let r=ui.button("Back");record(&mut layout,"shelf_back",&r,ppp);
@@ -842,6 +929,11 @@ impl eframe::App for Host{
         };
         publish(&self.dir,"project-status",&project_status);
         if self.dir.join("m1-fixture").is_file()||self.dir.join("link-fixture").is_file(){
+            let status=if self.output_open{format!("open {:?} {} {} {}\n",self.output_readiness(),self.history.entries().len(),self.output_count,self.restore_count)}else{"closed\n".into()};
+            publish(&self.dir,"output-status",&status);
+            publish(&self.dir,"output-message",&self.output_message);
+        }
+        if self.dir.join("m1-fixture").is_file()||self.dir.join("link-fixture").is_file(){
             let status=if self.shelf_open{
                 let count=match &self.project_mode{ProjectMode::Project(p)=>self.shelf.items(p.project(),&self.shelf_query,self.shelf_filter).len(),_=>0};
                 format!("{} {:?} {} {}\n",if self.palette{"palette"}else{"shelf"},self.shelf_filter,count,self.shelf_selected.map_or(0,|id|id.value()))
@@ -850,7 +942,7 @@ impl eframe::App for Host{
         }
         self.request(ctx);
         if let Some(revision)=chrome_publish{
-            if self.navigator.is_none()&&!self.shelf_open&&self.can_publish_artwork(){
+            if self.navigator.is_none()&&!self.shelf_open&&!self.output_open&&self.can_publish_artwork(){
                 let p=self.peers.iter_mut().find(|p|p.w==Workspace::Photo&&p.ready).unwrap();
                 p.seq+=1;let op=format!("link_publish_{revision}");
                 publish(&p.dir,"request",&format!("{} {op}\n",p.seq));

@@ -199,6 +199,14 @@ impl Package{
             Err(_)=>Availability::Unsafe,
         }
     }
+    /// Resolve one saved payload only within this already admitted package.
+    /// This does not authorize a native open or validate its creative format.
+    pub fn saved_payload(&self,id:NodeId)->io::Result<PathBuf>{
+        let n=self.project.node(id).ok_or_else(||invalid("unknown project node"))?;
+        let path=checked_path(&self.root,n.path())?;
+        payload_size(n.kind(),&path)?;
+        Ok(path)
+    }
     /// A missing/unsafe node blocks cloning. Preserve project identity, revisions,
     /// links and active selection; a clone is a snapshot, not a new project fork.
     pub fn copy_portable(&self,destination:&Path)->io::Result<Self>{
