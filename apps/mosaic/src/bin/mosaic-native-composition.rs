@@ -11,6 +11,7 @@ use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRe
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use mosaic_core::native_ui::{parse_native_tabs,FocusOwner,focus_owner};
 use mosaic_core::{live_linking::{Coordinator,Ticket,Completion,Fault as LinkFault},universal_project::{UniversalProject,NodeId,LinkId,LinkMode,Representation}};
+use mosaic_core::split_view::{Axis as SplitAxis,Split,Rect as SplitRect};
 use mosaic_core::shelf::{Shelf,Filter as ShelfFilter,Command as ShelfCommand,Context as ShelfContext,commands as shelf_commands};
 use mosaic_core::link_navigator::{Navigator,Route,ConnectionView,Direction,route_status};
 struct LinkFixture{coordinator:Coordinator,photo:NodeId,film:NodeId,link:LinkId,inflight:Option<Ticket>,blocked:bool}
@@ -96,7 +97,7 @@ struct Host{
     saved:SessionManifest,restore_queue:Vec<Workspace>,restore_active:Option<Workspace>,restore_running:bool,
     project_mode:ProjectMode,project_message:String,
     link:Option<LinkFixture>,navigator:Option<Navigator>,
-    input_frame:u64,
+    input_frame:u64,split:Option<Split>,
     shelf:Shelf,shelf_open:bool,shelf_query:String,shelf_filter:ShelfFilter,shelf_selected:Option<NodeId>,palette:bool,shelf_focus:bool,
 }
 impl Host{
@@ -126,10 +127,11 @@ impl Host{
             assert!(restore_active.is_some());
         }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,input_frame:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,input_frame:0,split:None,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
+        if self.split.is_some_and(|s|!s.contains(w)){self.split=None;}
         if self.peers.iter().any(|p|p.w==w){self.chrome.open(w).unwrap();self.focus_needed=true;return;}
         // One attempt per workspace, not the previous global two-peer limit.
         let attempt=self.attempts.start(w).expect("new workspace attempt");
@@ -183,6 +185,7 @@ impl Host{
     // Called only after try_wait observed termination. Do not turn loss into clean close.
     fn lose(&mut self,i:usize,message:String){
         let p=self.peers.remove(i);
+        if self.split.is_some_and(|s|s.contains(p.w)){self.split=None;}
         if matches!(p.w,Workspace::Photo|Workspace::Film){
             if let Some(l)=self.link.as_mut(){
                 if let Some(ticket)=l.inflight.take(){l.coordinator.complete(&ticket,Completion::Unknown).unwrap();}
@@ -210,7 +213,24 @@ impl Host{
         }
         for (i,message) in lost.into_iter().rev(){self.lose(i,message);}
     }
-    fn set_page(&mut self,page:Page){self.chrome.focus(page).unwrap();self.chooser=false;self.navigator=None;self.shelf_open=false;self.focus_needed=true;}
+    fn set_page(&mut self,page:Page){
+        if self.split.is_some_and(|s|!matches!(page,Page::Editor(w) if s.contains(w))){self.split=None;}
+        self.chrome.focus(page).unwrap();self.chooser=false;self.navigator=None;self.shelf_open=false;self.focus_needed=true;
+    }
+    fn region_part(&self,part:SplitRect)->Region{
+        Region{x:self.region.x+i16::try_from(part.x).unwrap(),y:self.region.y+i16::try_from(part.y).unwrap(),w:part.w,h:part.h}
+    }
+    fn observe_split_focus(&mut self){
+        if self.focus_needed||self.pending.is_some()||self.chooser||self.navigator.is_some()||self.shelf_open{return;}
+        let Some(split)=self.split else{return};
+        // Adopt only a real X11 focus transition to a ready member of this pair.
+        // Pointer delivery itself remains native; no synthetic input forwarding.
+        if let Ok(cookie)=self.conn.get_input_focus(){if let Ok(reply)=cookie.reply(){
+            if let Some(w)=self.peers.iter().find(|p|p.ready&&split.contains(p.w)&&p.xid==Some(reply.focus)).map(|p|p.w){
+                if self.active()!=Some(w){self.chrome.focus(Page::Editor(w)).unwrap();}
+            }
+        }}
+    }
     fn poll_attach(&mut self){
         let active=self.active();
         for p in &mut self.peers{
@@ -242,22 +262,26 @@ impl Host{
     }
     fn sync_surfaces(&mut self){
         let active=self.active();let navigator_open=self.navigator.is_some()||self.shelf_open;
+        let split=self.split.and_then(|s|s.partition(self.region.w,self.region.h).map(|p|(s,self.region_part(p.first),self.region_part(p.second))));
+        if self.split.is_some()&&split.is_none(){self.split=None;self.focus_needed=true;}
         let mut focused=None;let mut native_focus=None;
         for p in &mut self.peers{
             let Some(xid)=p.xid else{continue};
-            if p.region!=Some(self.region){
-                self.conn.configure_window(p.slot,&ConfigureWindowAux::new().x(i32::from(self.region.x)).y(i32::from(self.region.y)).width(u32::from(self.region.w)).height(u32::from(self.region.h))).unwrap().check().unwrap();
-                self.conn.configure_window(xid,&ConfigureWindowAux::new().x(0).y(0).width(u32::from(self.region.w)).height(u32::from(self.region.h))).unwrap().check().unwrap();
-                self.surfaces.resize(p.id.unwrap(),self.region.extent()).unwrap();
-                p.region=Some(self.region);
+            let pane=split.and_then(|(s,a,b)|if s.first==p.w{Some(a)}else if s.second==p.w{Some(b)}else{None});
+            let region=pane.unwrap_or(self.region);
+            if p.region!=Some(region){
+                self.conn.configure_window(p.slot,&ConfigureWindowAux::new().x(i32::from(region.x)).y(i32::from(region.y)).width(u32::from(region.w)).height(u32::from(region.h))).unwrap().check().unwrap();
+                self.conn.configure_window(xid,&ConfigureWindowAux::new().x(0).y(0).width(u32::from(region.w)).height(u32::from(region.h))).unwrap().check().unwrap();
+                self.surfaces.resize(p.id.unwrap(),region.extent()).unwrap();
+                p.region=Some(region);
             }
-            let visible=!navigator_open&&active==Some(p.w);
+            let visible=!navigator_open&&(active==Some(p.w)||pane.is_some());
             if visible&&!p.mapped{
                 self.conn.map_window(p.slot).unwrap().check().unwrap();self.conn.map_window(xid).unwrap().check().unwrap();p.mapped=true;
             }else if !visible&&p.mapped{
                 self.conn.unmap_window(p.slot).unwrap().check().unwrap();p.mapped=false;
             }
-            if visible&&p.ready{focused=p.id;native_focus=Some(xid);}
+            if visible&&p.ready&&active==Some(p.w){focused=p.id;native_focus=Some(xid);}
         }
         self.surfaces.focus(focused).unwrap();
         if self.focus_needed{
@@ -442,7 +466,8 @@ impl Host{
                 self.surfaces.detach(p.id.unwrap()).unwrap();
                 self.conn.destroy_window(p.slot).unwrap().check().unwrap();
                 println!("MOSAIC_R12_CLEAN_EXIT_PASS {}",slug(p.w));
-                self.peers.remove(i);self.chrome.close(pending.w,CloseState::EmptyAndIdle).unwrap();
+                self.peers.remove(i);if self.split.is_some_and(|s|s.contains(pending.w)){self.split=None;}
+                self.chrome.close(pending.w,CloseState::EmptyAndIdle).unwrap();
                 self.focus_needed=true;publish(&self.dir,"reply",&format!("{} {reply}\n",pending.host_seq));return;
             }
         }else{
@@ -477,7 +502,7 @@ impl eframe::App for Host{
         self.poll_losses();
         self.poll_pending();
         self.poll_attach();
-        self.restore_step();
+        self.restore_step();self.observe_split_focus();
         let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
             ui.horizontal_wrapped(|ui|{
@@ -490,7 +515,7 @@ impl eframe::App for Host{
                 }
                 let r=ui.add_enabled(self.peers.len()<Workspace::ALL.len()&&self.pending.is_none(),egui::Button::new("+ Workspace"));record(&mut layout,"plus",&r,ppp);
                 if r.clicked(){
-                    self.chooser=!self.chooser;self.navigator=None;self.shelf_open=false;
+                    self.chooser=!self.chooser;self.navigator=None;self.shelf_open=false;self.split=None;
                     // The host owns chooser input while it is visible. Do not
                     // let the currently selected peer retain keyboard focus.
                     self.focus_needed=true;
@@ -524,6 +549,42 @@ impl eframe::App for Host{
                     }
                     if let Some(v)=self.connection_view(){ui.label(v.status().label());}
                 });
+            }
+            // Private native split controls; no extra native top-level window.
+            if self.dir.join("link-fixture").is_file(){
+                let idle=self.pending.is_none()&&!self.chooser&&self.navigator.is_none()&&!self.shelf_open;
+                if let Some(mut s)=self.split{
+                    if !self.peers.iter().any(|p|p.w==s.first&&p.ready)||!self.peers.iter().any(|p|p.w==s.second&&p.ready){self.split=None;self.focus_needed=true;}
+                    else{
+                        ui.horizontal_wrapped(|ui|{
+                            let a=ui.add_enabled(idle,egui::Button::new(format!("Focus {}",s.first.name())).selected(self.active()==Some(s.first)));record(&mut layout,"split_first",&a,ppp);
+                            if a.clicked(){page=Some(Page::Editor(s.first));}
+                            let b=ui.add_enabled(idle,egui::Button::new(format!("Focus {}",s.second.name())).selected(self.active()==Some(s.second)));record(&mut layout,"split_second",&b,ppp);
+                            if b.clicked(){page=Some(Page::Editor(s.second));}
+                            let r=ui.add_enabled(idle,egui::Button::new("Side by side").selected(s.axis==SplitAxis::Horizontal));record(&mut layout,"split_horizontal",&r,ppp);
+                            if r.clicked(){s.axis=SplitAxis::Horizontal;}
+                            let r=ui.add_enabled(idle,egui::Button::new("Stacked").selected(s.axis==SplitAxis::Vertical));record(&mut layout,"split_vertical",&r,ppp);
+                            if r.clicked(){s.axis=SplitAxis::Vertical;}
+                            let r=ui.add_enabled(idle,egui::Button::new("Single view"));record(&mut layout,"split_close",&r,ppp);
+                            if r.clicked(){self.split=None;self.focus_needed=true;}else{self.split=Some(s);}
+                        });
+                    }
+                }else if idle{
+                    if let Some(active)=self.active(){
+                        let others:Vec<_>=self.peers.iter().filter(|p|p.w!=active&&p.ready).map(|p|p.w).collect();
+                        if self.peers.iter().any(|p|p.w==active&&p.ready){
+                            ui.horizontal_wrapped(|ui|{
+                                for target in others{
+                                    let route=Route{source:active,target};
+                                    let reverse=Route{source:target,target:active};
+                                    let r=ui.button(format!("Split with {}",target.name())).on_hover_text(if route.candidate()||reverse.candidate(){"Native link route available"}else{"View side by side; no qualified link route"});
+                                    record(&mut layout,&format!("split_with_{}",slug(target)),&r,ppp);
+                                    if r.clicked(){self.split=Split::new(active,target);self.focus_needed=true;}
+                                }
+                            });
+                        }
+                    }
+                }
             }
             // Original document tabs stay in the original editor. A compact
             // count is derived from its live session, not from fixture commands.
@@ -675,6 +736,25 @@ impl eframe::App for Host{
                     }
                 }else{ui.label("Select an available route to create a connection.");}
                 if close{self.focus_needed=true;}else{self.navigator=Some(nav);}
+            }else if let Some(mut split)=self.split{
+                if let Some(partition)=split.partition(self.region.w,self.region.h){
+                    let divider=self.region_part(partition.divider);
+                    let rect=egui::Rect::from_min_size(egui::pos2(f32::from(divider.x)/ppp,f32::from(divider.y)/ppp),egui::vec2(f32::from(divider.w)/ppp,f32::from(divider.h)/ppp));
+                    let response=ui.interact(rect,egui::Id::new("mosaic-native-split-divider"),egui::Sense::drag());
+                    record(&mut layout,"split_divider",&response,ppp);
+                    ui.painter().rect_filled(rect,2.0,ui.visuals().widgets.inactive.bg_fill);
+                    let response=response.on_hover_cursor(match split.axis{SplitAxis::Horizontal=>egui::CursorIcon::ResizeHorizontal,SplitAxis::Vertical=>egui::CursorIcon::ResizeVertical});
+                    if self.pending.is_none()&&response.dragged(){
+                        if let Some(pos)=response.interact_pointer_pos(){
+                            let (offset,length)=match split.axis{
+                                SplitAxis::Horizontal=>(pos.x*ppp-f32::from(self.region.x)-6.,f32::from(self.region.w)-12.),
+                                SplitAxis::Vertical=>(pos.y*ppp-f32::from(self.region.y)-6.,f32::from(self.region.h)-12.),
+                            };
+                            split.set_share((offset/length*100.).round().clamp(25.,75.) as u8);
+                            self.split=Some(split);
+                        }
+                    }
+                }else{self.split=None;self.focus_needed=true;}
             }else if self.active().is_none(){
                 ui.heading("Mosaic Home");
                 match &self.project_mode{
@@ -733,6 +813,10 @@ impl eframe::App for Host{
         // Do not issue any native requests until the close acknowledgement is consumed.
         if !self.pending.as_ref().is_some_and(|p|matches!(p.op.as_str(),"finish"|"crash"|"m1_finish")){self.sync_surfaces();}
         publish(&self.dir,"layout",&layout);self.write_status();
+        if self.dir.join("link-fixture").is_file(){
+            let status=self.split.map_or_else(||"single\n".to_owned(),|s|format!("{} {} {} {} {}\n",s.axis.label(),slug(s.first),slug(s.second),s.share(),self.active().map(slug).unwrap_or("home")));
+            publish(&self.dir,"split-status",&status);
+        }
         // Private test observation only. No synthesized events or command
         // acceptance: report the actual egui pointer state after this frame.
         // This allows the X11 driver to synchronize with the UI rather than

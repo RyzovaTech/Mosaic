@@ -68,6 +68,9 @@ grep -Fx MOSAIC_M5_NAVIGATOR_ROUTE_FOCUS_PASS "$scratch/native-link.log"
 grep -Fx MOSAIC_M5_CONTEXT_STATUS_PASS "$scratch/native-link.log"
 echo MOSAIC_M5_NATIVE_INTERACTION_GATE_PASS
 grep -Fx MOSAIC_M6_COMMAND_PALETTE_PASS "$scratch/native-link.log"
+grep -Fx MOSAIC_M7_NATIVE_SPLIT_GEOMETRY_FOCUS_PASS "$scratch/native-link.log"
+grep -Fx MOSAIC_M7_SPLIT_LINK_AND_RETURN_PASS "$scratch/native-link.log"
+echo MOSAIC_M7_NATIVE_SPLIT_GATE_PASS
 for engine in vectorcraft effectcraft lightcraft designcraft pdfcraft; do
   build_or_stage "$engine" "$scratch/bins/$engine"
   echo "MOSAIC_R12_LOCKED_PEER_BUILD_PASS $engine"
