@@ -1,13 +1,81 @@
 name: Mosaic full native integration
 on:
   push:
-    branches: [phase-r12/unified-native-batch, phase-r12/photo-film-native-commands, phase-r12/photo-film-pointer-menus, phase-r13/native-lifecycle, phase-r13/documents-and-restoration, phase-r12/photo-film-restart, phase-m1/seven-native-documents, phase-m2/native-document-services, phase-m2/native-photo-transactions, phase-m2/all-native-transactions, phase-m2/native-ui-routing, phase-m3/universal-projects, phase-m4/universal-live-linking]
+    branches: [main, 'phase-*/**']
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Native build mode (all modes run the identical full regression gate)
+        type: choice
+        options: [cached, cold, sequential]
+        default: cached
 permissions:
   contents: read
 jobs:
+  build-native:
+    if: inputs.mode != 'sequential'
+    name: Native build (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        target: [host, photocraft, filmcraft, vectorcraft, effectcraft, lightcraft, designcraft, pdfcraft]
+    env:
+      CARGO_NET_RETRY: '3'
+      RUST_BACKTRACE: '1'
+      NATIVE_TARGET: ${{ matrix.target }}
+      CACHE_DIR: ${{ runner.temp }}/native-cache
+      STAGE_DIR: ${{ runner.temp }}/native-stage
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native dependencies
+        run: bash scripts/native-ci-deps.sh
+      - run: rustup toolchain install 1.100.0 --profile minimal
+      - name: Audit and exact cache identity
+        id: identity
+        run: |
+          python3 scripts/audit_frontends.py
+          bash -n scripts/build-native-peer.sh scripts/prove-unified-native-batch.sh scripts/native-ci-deps.sh
+          echo "key=$(python3 scripts/native-ci-artifacts.py key "$NATIVE_TARGET")" >> "$GITHUB_OUTPUT"
+      - name: Restore exact native binary cache
+        if: inputs.mode != 'cold'
+        id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CACHE_DIR }}
+          key: ${{ steps.identity.outputs.key }}
+      - name: Build on cache miss or forced cold run
+        if: steps.restore.outputs.cache-hit != 'true'
+        run: |
+          rm -rf -- "$CACHE_DIR"
+          mkdir "$CACHE_DIR"
+          bash scripts/build-native-peer.sh "$NATIVE_TARGET" "$CACHE_DIR"
+          python3 scripts/native-ci-artifacts.py seal "$NATIVE_TARGET" "$CACHE_DIR"
+      - name: Verify binary provenance and stage for this run
+        run: |
+          python3 scripts/native-ci-artifacts.py verify-cache "$NATIVE_TARGET" "$CACHE_DIR"
+          python3 scripts/native-ci-artifacts.py stage "$NATIVE_TARGET" "$CACHE_DIR" --output "$STAGE_DIR"
+      - name: Save exact binary cache
+        if: inputs.mode != 'cold' && steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CACHE_DIR }}
+          key: ${{ steps.identity.outputs.key }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.target }}
+          path: ${{ env.STAGE_DIR }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
   seven-native-workspaces:
-    runs-on: ubuntu-latest
+    needs: build-native
+    if: ${{ always() && !cancelled() && (needs.build-native.result == 'success' || (inputs.mode == 'sequential' && needs.build-native.result == 'skipped')) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
       CARGO_NET_RETRY: '3'
@@ -17,19 +85,26 @@ jobs:
         with:
           persist-credentials: false
       - name: Native dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-0 libxkbcommon-x11-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev libgl1-mesa-dev libegl1-mesa-dev libgtk-3-dev libasound2-dev libdbus-1-dev libvulkan1 mesa-vulkan-drivers qpdf poppler-utils clang cmake ffmpeg fonts-dejavu-core xvfb xauth python3-xlib imagemagick tesseract-ocr tesseract-ocr-eng
-          xvfb-run -a true
-          command -v import tesseract
+        run: bash scripts/native-ci-deps.sh
       - run: rustup toolchain install 1.100.0 --profile minimal
       - name: Static preflight
         run: |
           python3 scripts/audit_frontends.py
           bash -n scripts/prove-unified-native-batch.sh
-          /usr/bin/python3 -m py_compile integration/native-composition/batch-driver.py integration/native-composition/menu_locator.py
+          /usr/bin/python3 -m py_compile integration/native-composition/batch-driver.py integration/native-composition/menu_locator.py scripts/native-ci-artifacts.py
           /usr/bin/python3 integration/native-composition/test_menu_locator.py
-      - name: Build seven locked original peers and exercise the Rust host
+      - uses: actions/download-artifact@v4
+        if: inputs.mode != 'sequential'
+        with:
+          pattern: native-*
+          path: ${{ runner.temp }}/native-artifacts
+      - name: Verify all eight artifacts for this exact run
+        if: inputs.mode != 'sequential'
+        run: |
+          python3 scripts/native-ci-artifacts.py collect all "$RUNNER_TEMP/native-artifacts" --output "$RUNNER_TEMP/verified-native"
+          echo "MOSAIC_PREBUILT_DIR=$RUNNER_TEMP/verified-native" >> "$GITHUB_ENV"
+          echo MOSAIC_CI_EIGHT_ARTIFACT_GATE_PASS
+      - name: Exercise all existing native regression gates
         run: bash scripts/prove-unified-native-batch.sh
       - name: Original source audit
         run: python3 scripts/audit_frontends.py
