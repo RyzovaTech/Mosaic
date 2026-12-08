@@ -137,6 +137,9 @@ timeout 600s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/pyth
 grep -Fx MOSAIC_R13_REOPEN_AND_LOSS_PASS "$scratch/lifecycle.log"
 grep -Fx MOSAIC_R13_SEVEN_CONCURRENT_PASS "$scratch/lifecycle.log"
 grep -Fx MOSAIC_R13_LIFECYCLE_PASS "$scratch/lifecycle.log"
+grep -Fx MOSAIC_M9_LAZY_STARTUP_PASS "$scratch/lifecycle.log"
+grep -Fx MOSAIC_M9_RESOURCE_POLICY_PASS "$scratch/lifecycle.log"
+echo MOSAIC_M9_RESOURCE_GATE_PASS
 for engine in vectorcraft filmcraft effectcraft lightcraft designcraft pdfcraft; do
   grep -Fx "MOSAIC_M24_HOME_INPUT_ISOLATION_PASS $engine" "$scratch/lifecycle.log"
 done

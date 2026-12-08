@@ -30,6 +30,7 @@ def main():
     shell,bins,base=(path.resolve(strict=True) for path in (args.shell,args.bins,args.base))
     if args.m1_only:(base/"m1-fixture").write_text("private native document fixture\n")
     if args.link_only:(base/"link-fixture").write_text("private native artwork\n")
+    if args.lifecycle_only:(base/"resource-fixture").write_text("private resource observations\n")
     profile=base/"host-profile";profile.mkdir()
     env=dict(os.environ,MOSAIC_BATCH_DIR=str(base),MOSAIC_PEER_BIN_DIR=str(bins),HOME=str(profile))
     env.pop("WAYLAND_DISPLAY",None)
@@ -560,9 +561,35 @@ def main():
             print("MOSAIC_R13_AUTO_RESTORE_PASS",flush=True)
             return
         if args.lifecycle_only:
+            wait(lambda:read("resource-policy")=="0 160 0\n","lazy empty startup")
+            require(status()==("home",{}) and not any((base/n).exists() for n in ("photocraft","filmcraft","vectorcraft","effectcraft","lightcraft","designcraft","pdfcraft")),"no eager native engine directories")
+            require(not any(pathlib.Path(f"/proc/{proc.pid}/task").glob("*/children")) or not any(f.read_text().strip() for f in pathlib.Path(f"/proc/{proc.pid}/task").glob("*/children")),"no eager native child process")
+            print("MOSAIC_M9_LAZY_STARTUP_PASS",flush=True)
             open_editor("photocraft")
             require(ask("edit")[-2:]==["1","1"],"dirty Photo fixture")
             open_editor("vectorcraft")
+            photo_xid=status()[1]["photocraft"][0]
+            def sample(engine):
+                return next((line.split() for line in read("resource-sample").splitlines() if line.startswith(engine+" ")),None)
+            photo_sample=wait(lambda:sample("photocraft"),"native Photo resource sample")
+            require(photo_sample[3].isdigit() and int(photo_sample[3])>0 and photo_sample[4].isdigit(),"actual native RSS and startup time")
+            def peer_cadence(engine,ms):
+                f=read(engine+"/resource-frame").split()
+                return f if len(f)==2 and f[1]==str(ms) else None
+            wait(lambda:peer_cadence("photocraft",160),"background cooperative repaint interval")
+            click("low_resource");wait(lambda:read("resource-policy")=="1 80 2\n","low resource active policy")
+            wait(lambda:peer_cadence("photocraft",250),"low resource background interval")
+            require(wait(lambda:peer_cadence("vectorcraft",40),"visible peer stays responsive"),"foreground cadence")
+            select("home");wait(lambda:read("resource-policy")=="1 250 2\n","idle host cadence")
+            require(wait(lambda:peer_cadence("vectorcraft",250),"hidden vector cadence"),"background cadence")
+            select("photocraft")
+            require(status()[1]["photocraft"][0]==photo_xid and sample("photocraft")[1]==photo_sample[1],"same retained native session")
+            require(ask("state")[-2:]==["1","1"],"dirty state preserved in low-resource mode")
+            wait(lambda:peer_cadence("photocraft",40),"foreground cadence restored")
+            print("MOSAIC_M9_RESOURCE_POLICY_PASS",flush=True)
+            print("MOSAIC_M9_PHOTO_RESOURCE_SAMPLE "+" ".join(photo_sample[1:]),flush=True)
+            click("low_resource");wait(lambda:read("resource-policy")=="0 40 2\n","normal resource mode restored")
+            select("vectorcraft")
             finish("vectorcraft")
             wait(lambda:status()[0]=="photocraft","return to Photo")
             open_editor("vectorcraft")
