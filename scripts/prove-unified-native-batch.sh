@@ -149,3 +149,18 @@ done
 echo MOSAIC_M24_NATIVE_FOCUS_GATE_PASS
 grep -Fx MOSAIC_R12_RUST_SHELL_EXIT_PASS "$scratch/lifecycle.log"
 echo MOSAIC_R13_NATIVE_LIFECYCLE_GATE_PASS
+# Same actual eight binaries, installed locally only in private CI scratch.
+# No distribution artifact is uploaded. The complete regression gate above
+# remains unchanged; this adds a real launch through the staged entrypoint.
+mkdir -m 700 "$scratch/qa-binaries" "$scratch/qa-session"
+cp "$scratch/host" "$scratch/qa-binaries/host"
+for engine in photocraft filmcraft vectorcraft effectcraft lightcraft designcraft pdfcraft; do
+  cp "$scratch/bins/$engine" "$scratch/qa-binaries/$engine"
+done
+commit="$(git rev-parse HEAD)"
+python3 scripts/qa_install.py stage --bins "$scratch/qa-binaries" --package "$scratch/qa-install" --commit "$commit" --acknowledge-internal
+python3 "$scratch/qa-install/launch.py" check --package "$scratch/qa-install" --commit "$commit" --acknowledge-internal
+timeout 240s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-session" --qa-package "$scratch/qa-install" --qa-commit "$commit" 2>&1 | tee "$scratch/qa-install.log"
+grep -Fx MOSAIC_M13_INSTALLED_NATIVE_CLOSE_GATE_PASS "$scratch/qa-install.log"
+grep -Fx MOSAIC_M13_LOCAL_LAUNCH_ADMITTED "$scratch/qa-session/host.log"
+echo MOSAIC_M13_INTERNAL_INSTALL_GATE_PASS

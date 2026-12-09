@@ -11,7 +11,7 @@ Seven creative engines. One creative space. Experimental, desktop-first workspac
 - Photo/Film native split layout, saved PNG outputs, copy-only checkpoints, resource policy and dirty-state retention.
 - Accelerated eight-artifact CI with full native regression gates.
 
-See [release architecture](docs/m10-release-architecture.md) and [independent QA handoff](docs/m10-independent-qa.md). These features are private integration evidence, not a claim of all-engine production support. Real file dialogs, clipboard/IME, production host migration, broader linking/export/import, persistent recovery and platform installers remain work in progress.
+See [internal native preview staging](docs/m13-native-installation.md), [release architecture](docs/m10-release-architecture.md) and [independent QA handoff](docs/m10-independent-qa.md). These features are private integration evidence, not a claim of all-engine production support. Real file dialogs, clipboard/IME, production host migration, broader linking/export/import, persistent recovery and platform installers remain work in progress.
 
 ## Source checkout and developer verification
 

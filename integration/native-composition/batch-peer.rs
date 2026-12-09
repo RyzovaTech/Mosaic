@@ -65,6 +65,7 @@ trait NativeEditor: Sized {
     fn draw(&mut self,ui:&mut Ui,frame:&mut Frame);
     fn dirty(&self)->bool;
     fn native_tabs(&self)->Option<NativeTabs>{None}
+    fn close_saved_document(&mut self,_:&Path)->bool{false}
     fn edit(&mut self){panic!("not a staged edit fixture");}
     fn assert_edited(&mut self){panic!("not a staged edit fixture");}
     fn gesture(&mut self)->&'static str{"unsupported"}
@@ -163,6 +164,24 @@ impl Peer {
             "state"=>{if self.edited{self.editor.assert_edited();}"state"},
             "edit"=>{assert!(!self.edited);self.editor.edit();self.editor.assert_edited();assert!(NativeEditor::dirty(&self.editor));self.edited=true;"edited"},
             "close"=>{assert!(NativeEditor::dirty(&self.editor),"test must exercise dirty refusal");"refused"},
+            "ui_close"=>{
+                assert!(self.dir.parent().unwrap().join("qa-preview").is_file(),"internal preview only");
+                if NativeEditor::dirty(&self.editor){"ui_dirty"}
+                else if let Some(tabs)=self.editor.native_tabs(){
+                    if tabs.ids.is_empty()&&tabs.active.is_none(){self.finished=true;"ui_closed"}
+                    else{"ui_documents"}
+                }else{"ui_unknown"}
+            },
+            "ui_close_document"=>{
+                assert!(self.dir.parent().unwrap().join("qa-preview").is_file(),"internal preview only");
+                if NativeEditor::dirty(&self.editor){"ui_dirty"}
+                else if let Some(tabs)=self.editor.native_tabs(){
+                    if tabs.ids.len()!=1||tabs.active.is_none(){"ui_documents"}
+                    else if self.editor.close_saved_document(&self.dir)&&!NativeEditor::dirty(&self.editor)&&self.editor.native_tabs().is_some_and(|s|s.ids.is_empty()&&s.active.is_none()){
+                        self.edited=false;"ui_doc_closed"
+                    }else{"ui_unknown"}
+                }else{"ui_unknown"}
+            },
             "probe"=>self.editor.gesture(),
             "link_edit"|"link_publish_1"|"link_publish_2"|"link_apply_1"|"link_apply_2"|"link_reopen"=>{
                 assert!(self.dir.parent().unwrap().join("link-fixture").is_file()&&self.edited,"private edited link fixture only");

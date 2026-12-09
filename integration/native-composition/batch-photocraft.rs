@@ -41,6 +41,14 @@ impl NativeEditor for Editor{
         Some(NativeTabs{active:s.active().map(|d|d.doc.id.0),ids:s.documents().iter().map(|d|d.doc.id.0).collect()})
     }
     fn dirty(&self)->bool{self.app.session.documents().iter().any(|d|d.is_dirty())}
+    fn close_saved_document(&mut self,dir:&Path)->bool{
+        // Explicit internal preview action: only the single, clean, already
+        // published synthetic native document. Never save or discard implicitly.
+        if NativeEditor::dirty(self)||self.app.session.documents().len()!=1{return false;}
+        let saved=dir.join("live-save.pcraft");
+        if !saved.is_file()||self.app.session.active().and_then(|d|d.path.as_deref())!=saved.to_str(){return false;}
+        self.app.run("file.close",json!({})).is_ok()&&self.app.session.documents().is_empty()
+    }
     fn edit(&mut self){
         let before=self.pixels();
         self.app.run("layer.new.layer",json!({"name":"Composition proof layer"})).unwrap();
