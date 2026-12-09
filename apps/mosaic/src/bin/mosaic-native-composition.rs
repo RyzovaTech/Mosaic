@@ -210,7 +210,7 @@ impl Host{
         self.faults.push((p.w,message));
         if let Some(q)=self.pending.take(){
             if q.w==p.w{
-                if q.op=="ui_close"{self.close_message="Editor lost during close; clean shutdown was not confirmed.".into();publish_observation(&self.dir,"ui-close-status","lost\n");}
+                if matches!(q.op.as_str(),"ui_close"|"ui_close_document"){self.close_message="Editor lost during close; clean shutdown was not confirmed.".into();publish_observation(&self.dir,if q.op=="ui_close"{"ui-close-status"}else{"ui-document-close-status"},"lost\n");}
                 else{publish(&self.dir,"reply",&format!("{} lost\n",q.host_seq));}
             }
             else{self.pending=Some(q);}
@@ -490,9 +490,9 @@ impl Host{
                 let fields:Vec<_>=reply.split_whitespace().collect();
                 assert_eq!(fields.len(),7,"native reply shape");
                 if fields[0].parse::<u64>().unwrap()==pending.peer_seq{
-                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","m1_edit"=>"m1_edited","m1_save"=>"m1_saved","m1_open"|"m1_finish"=>fields[1],"ui_close"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"));fields[1]},"probe"=>fields[1],"link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>{assert!(matches!(fields[1],"link_applied"|"link_refused"));fields[1]},"link_reopen"=>"link_reopened",_=>unreachable!()};
+                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","m1_edit"=>"m1_edited","m1_save"=>"m1_saved","m1_open"|"m1_finish"=>fields[1],"ui_close"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"));fields[1]},"ui_close_document"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_doc_closed"));fields[1]},"probe"=>fields[1],"link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>{assert!(matches!(fields[1],"link_applied"|"link_refused"));fields[1]},"link_reopen"=>"link_reopened",_=>unreachable!()};
                     assert_eq!(fields[1],expected);
-                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"m1_edited"|"m1_saved"|"m1_opened"|"m1_closed"|"m1_dirty"|"m1_order"|"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"|"link_edited"|"link_published"|"link_applied"|"link_refused"|"link_reopened"));
+                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"m1_edited"|"m1_saved"|"m1_opened"|"m1_closed"|"m1_dirty"|"m1_order"|"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"|"ui_doc_closed"|"link_edited"|"link_published"|"link_applied"|"link_refused"|"link_reopened"));
                     for field in &fields[2..]{let _:u64=field.parse().unwrap();}
                     pending.reply=Some(fields[1..].join(" "));
                 }
@@ -539,6 +539,14 @@ impl Host{
                         self.close_message=message.into();self.focus_needed=true;
                         publish_observation(&self.dir,"ui-close-status",&format!("{label}\n"));
                     },
+                    "ui_close_document"=>{
+                        let (label,message)=if reply.starts_with("ui_doc_closed "){("closed","Saved Photo document closed. Workspace remains open.")}
+                        else if reply.starts_with("ui_dirty "){("dirty","Unsaved changes. Save the document first.")}
+                        else if reply.starts_with("ui_documents "){("documents","Exactly one saved native Photo document required.")}
+                        else{("unknown","Native document close could not be confirmed.")};
+                        self.close_message=message.into();self.focus_needed=true;
+                        publish_observation(&self.dir,"ui-document-close-status",&format!("{label}\n"));
+                    },
                     "link_publish_1"=>self.link_published(1),
                     "link_publish_2"=>self.link_published(2),
                     "link_apply_1"|"link_apply_2"=>{self.link_applied(reply.starts_with("link_refused "));return;},
@@ -549,17 +557,18 @@ impl Host{
         }
         self.pending=Some(pending);
     }
-    fn ui_close(&mut self){
+    fn ui_close(&mut self,document:bool){
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
         let Some(w)=self.active()else{return;};
-        if !matches!(w,Workspace::Photo|Workspace::Vector|Workspace::Design|Workspace::Pdf){
+        if (document&&w!=Workspace::Photo)||!matches!(w,Workspace::Photo|Workspace::Vector|Workspace::Design|Workspace::Pdf){
             self.close_message="Empty-session close is not yet qualified for this engine.".into();return;
         }
         let Some(p)=self.peers.iter_mut().find(|p|p.w==w&&p.ready)else{return;};
         if self.surfaces.accepts_input(p.id.unwrap()).is_err(){return;}
-        p.seq+=1;publish(&p.dir,"request",&format!("{} ui_close\n",p.seq));
-        self.pending=Some(Pending{host_seq:0,peer_seq:p.seq,w,op:"ui_close".into(),deadline:Instant::now()+Duration::from_secs(75),reply:None});
-        self.close_message="Checking native session…".into();publish_observation(&self.dir,"ui-close-status","pending\n");
+        let op=if document{"ui_close_document"}else{"ui_close"};
+        p.seq+=1;publish(&p.dir,"request",&format!("{} {op}\n",p.seq));
+        self.pending=Some(Pending{host_seq:0,peer_seq:p.seq,w,op:op.into(),deadline:Instant::now()+Duration::from_secs(75),reply:None});
+        self.close_message="Checking native session…".into();publish_observation(&self.dir,if document{"ui-document-close-status"}else{"ui-close-status"},"pending\n");
     }
     fn sample_resources(&mut self){
         if self.resource_sample.is_some_and(|t|t.elapsed()<Duration::from_secs(1)){return;}
@@ -593,7 +602,7 @@ impl eframe::App for Host{
         self.poll_pending();
         self.poll_attach();
         self.restore_step();self.observe_split_focus();
-        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut exit_preview=false;
+        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
             ui.horizontal_wrapped(|ui|{
                 let mark=branding::logo(ui,20.,self.active().map_or(Mark::Full,Mark::Active));
@@ -695,6 +704,8 @@ impl eframe::App for Host{
                     let idle=self.pending.is_none()&&!self.chooser&&self.navigator.is_none()&&!self.shelf_open&&!self.output_open&&self.split.is_none();
                     let r=ui.add_enabled(supported&&ready&&idle,egui::Button::new("Close empty workspace"));record(&mut layout,"ui_close_workspace",&r,ppp);
                     if r.clicked(){close_workspace=true;}
+                    let r=ui.add_enabled(w==Some(Workspace::Photo)&&ready&&idle,egui::Button::new("Close saved Photo document"));record(&mut layout,"ui_close_document",&r,ppp);
+                    if r.clicked(){close_document=true;}
                     let r=ui.add_enabled(self.peers.is_empty()&&self.pending.is_none(),egui::Button::new("Exit preview"));record(&mut layout,"ui_exit_preview",&r,ppp);
                     if r.clicked(){exit_preview=true;}
                     if !self.close_message.is_empty(){ui.label(&self.close_message);}
@@ -730,7 +741,8 @@ impl eframe::App for Host{
                 self.open(w);self.chooser=false;
             }
         }
-        if close_workspace{self.ui_close();}
+        if close_workspace{self.ui_close(false);}
+        if close_document{self.ui_close(true);}
         if exit_preview&&self.peers.is_empty()&&self.pending.is_none(){
             self.quitting=true;ctx.send_viewport_cmd(egui::ViewportCommand::Close);return;
         }
