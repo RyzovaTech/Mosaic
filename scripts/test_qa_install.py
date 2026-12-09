@@ -10,6 +10,12 @@ class PackageTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name)/"package";self.root.mkdir(mode=0o700)
         self.sha="a"*40
+        # pathlib's parents=True applies mode only to the leaf. Mirror
+        # the real stager's explicit private intermediate directories.
+        (self.root/"bin").mkdir(mode=0o700)
+        (self.root/"notices").mkdir(mode=0o700)
+        for t in TARGETS[1:]:
+            (self.root/"notices"/t).mkdir(mode=0o700)
         for rel in allowed():
             p=self.root/rel;p.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
             if rel.startswith("bin/"):
@@ -20,6 +26,10 @@ class PackageTests(unittest.TestCase):
         self.manifest.write_text(json.dumps(dict(schema=1,commit=self.sha,classification="internal-synthetic-qa-only",architecture="linux-x86_64",sha256={rel:digest(self.root/rel) for rel in allowed()})))
     def test_valid_structure(self):
         self.assertEqual(check(self.root,self.sha)["commit"],self.sha)
+    def test_non_private_directory_refused(self):
+        (self.root/"notices").chmod(0o755)
+        with self.assertRaisesRegex(ValueError,"private owned directory required"):
+            check(self.root,self.sha)
     def test_wrong_commit(self):
         with self.assertRaises(ValueError):check(self.root,"b"*40)
     def test_changed_binary(self):

@@ -29,3 +29,7 @@ The local installed preview shows Close empty workspace and Exit preview. Photo,
 - Native OS installation, signing, upgrade/uninstall, rollback and legal clearance before public beta. No production installers or public release in this batch.
 
 CI retains all prior gates and adds local package integrity tests plus actual installed Linux preview native close test. No new public binary artifact uploads.
+
+## CI follow-up
+
+Run 48240972328 failed only the new positive package structure test: pathlib mkdir(parents=True, mode=0o700) gave an intermediate notices directory default permissions. The checker correctly refused it. The real stager already creates each intermediate directory explicitly with mode 0700. Match that layout in the test fixture and add a negative test for a 0755 intermediate directory. No package validation relaxation, source pin, binary, runtime assertion, or workflow change. Fresh CI is required.
