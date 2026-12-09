@@ -30,7 +30,15 @@ impl NativeEditor for Editor{
         let mut ids:Vec<u64>=self.0.views.iter().map(|v|v.id.0).collect();ids.sort_unstable();ids.dedup();
         Some(NativeTabs{active:self.0.active_ids().map(|(_,id)|id.0),ids})
     }
-    fn dirty(&self)->bool{self.0.views.iter().any(|v|self.0.session.get(v.id).is_some_and(|d|d.dirty))}
+    fn dirty(&self)->bool{self.0.views.iter().any(|v|self.0.session.get(v.id).is_none_or(|d|d.dirty))}
+    fn close_saved_document(&mut self,dir:&Path)->bool{
+        let saved=dir.join("selected.pdf");
+        if !confirmed_fixture_file(&saved)||self.0.views.len()!=1{return false;}
+        let Some((i,id))=self.0.active_ids()else{return false;};
+        let Some(doc)=self.0.session.get(id)else{return false;};
+        if doc.dirty||doc.path.as_deref()!=saved.to_str(){return false;}
+        self.0.close_tab(i);self.0.views.is_empty()
+    }
     fn verify_fixture(&mut self,c:&Context,dir:&Path){
         let (i,id)=self.0.active_ids().unwrap();
         self.0.session.apply(id,Edit::RotatePages{pages:vec![0],degrees:90}).unwrap();

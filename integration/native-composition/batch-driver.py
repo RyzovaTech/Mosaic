@@ -241,9 +241,39 @@ def main():
             click("ui_close_workspace");wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","acknowledged workspace close")
             require(read("photocraft/exit")=="clean\n","clean peer exit acknowledgment")
             require(saved.read_bytes()==saved_bytes,"saved native document bytes preserved after workspace close")
+            # CI-only admission for the existing native edit/save proofs.
+            # Closing below is always through the visible installed UI.
+            (base/"qa-lifecycle-fixture").write_text("synthetic native edit/save acceptance only\n")
+            retained=[(saved,saved_bytes)]
+            for name,filename in (("vectorcraft","selected.vectorcraft"),("designcraft","selected.designcraft"),("pdfcraft","selected.pdf")):
+                open_editor(name)
+                peer=status()[1][name][0]
+                tabs=wait(lambda:read(name+"/native-tabs").strip(),name+" initial native tab observation")
+                require(bool(tabs) and tabs!="-" and tabs!="unsupported",name+" real open native document")
+                click("ui_close_document")
+                wait(lambda:read("ui-document-close-status") in ("unknown\n","dirty\n"),name+" refuses unsaved fixture")
+                require(status()[1][name][0]==peer and read(name+"/native-tabs").strip()==tabs,name+" unsaved document retained")
+                edit=ask("m1_edit")
+                require(edit[0]=="m1_edited" and edit[-2]=="1",name+" native fixture edit")
+                click("ui_close_document");wait(lambda:read("ui-document-close-status")=="dirty\n",name+" dirty document refusal")
+                click("ui_close_workspace");wait(lambda:read("ui-close-status")=="dirty\n",name+" dirty workspace refusal")
+                require(status()[1][name][0]==peer and ask("state")[-2]=="1",name+" dirty state retained")
+                result=ask("m1_save")
+                require(result[0]=="m1_saved" and result[-2]=="0",name+" real native save")
+                target=base/name/filename
+                payload=target.read_bytes();require(bool(payload),name+" native saved bytes")
+                click("ui_close_workspace");wait(lambda:read("ui-close-status")=="documents\n",name+" saved but open workspace refusal")
+                click("ui_close_document");wait(lambda:read("ui-document-close-status")=="closed\n",name+" saved native close")
+                wait(lambda:read(name+"/native-tabs").strip()=="-",name+" authoritative empty native tabs")
+                require(status()[1][name][0]==peer and target.read_bytes()==payload,name+" close retains workspace and bytes")
+                click("ui_close_document");wait(lambda:read("ui-document-close-status")=="documents\n",name+" empty document refusal")
+                click("ui_close_workspace");wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n",name+" clean workspace close")
+                require(read(name+"/exit")=="clean\n" and target.read_bytes()==payload,name+" clean peer exit and bytes")
+                retained.append((target,payload))
+                print("MOSAIC_M13B_INSTALLED_DOCUMENT_CLOSE_PASS",name,flush=True)
             require(status()==("home",{}) and not read("exit") and not read("ui-exit-admitted"),"fresh empty host before terminal click")
             click("ui_exit_preview",terminal=True)
-            require(saved.read_bytes()==saved_bytes,"saved native bytes preserved after host exit")
+            require(all(path.read_bytes()==payload for path,payload in retained),"all saved native bytes preserved after host exit")
             print("MOSAIC_M13_INSTALLED_NATIVE_CLOSE_GATE_PASS",flush=True)
             return
         if args.chooser_only:
