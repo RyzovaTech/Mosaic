@@ -283,7 +283,7 @@ impl Host{
         }
     }
     fn sync_surfaces(&mut self){
-        let active=self.active();let navigator_open=self.navigator.is_some()||self.shelf_open||self.output_open;
+        let active=self.active();let navigator_open=self.navigator.is_some()||self.shelf_open||self.output_open||self.file_picker.is_some();
         let split=self.split.and_then(|s|s.partition(self.region.w,self.region.h).map(|p|(s,self.region_part(p.first),self.region_part(p.second))));
         if self.split.is_some()&&split.is_none(){self.split=None;self.focus_needed=true;}
         let mut focused=None;let mut native_focus=None;
@@ -745,9 +745,9 @@ impl eframe::App for Host{
                     &&self.pending.is_none()&&!self.chooser&&self.navigator.is_none()&&!self.shelf_open&&!self.output_open&&self.split.is_none(){
                     ui.horizontal_wrapped(|ui|{
                         let r=ui.button("Save new Photo file…");record(&mut layout,"ui_file_save",&r,ppp);
-                        if r.clicked(){self.file_picker=Some(FileOperation::SaveNew);self.file_name="live-save.pcraft".into();}
+                        if r.clicked(){self.file_picker=Some(FileOperation::SaveNew);self.file_name="live-save.pcraft".into();self.focus_needed=true;}
                         let r=ui.button("Reopen Photo file…");record(&mut layout,"ui_file_open",&r,ppp);
-                        if r.clicked(){self.file_picker=Some(FileOperation::ReopenSaved);self.file_name.clear();}
+                        if r.clicked(){self.file_picker=Some(FileOperation::ReopenSaved);self.file_name.clear();self.focus_needed=true;}
                     });
                     if let Some(op)=self.file_picker{
                         ui.label("Private synthetic QA folder — no external user files");
@@ -769,9 +769,9 @@ impl eframe::App for Host{
                         }
                         ui.horizontal(|ui|{
                             let r=ui.add_enabled(!self.file_name.is_empty(),egui::Button::new("Confirm filename"));record(&mut layout,"ui_file_confirm",&r,ppp);
-                            if r.clicked(){file_confirm=self.file_picker.take();}
+                            if r.clicked(){file_confirm=self.file_picker.take();self.focus_needed=true;}
                             let r=ui.button("Cancel");record(&mut layout,"ui_file_cancel",&r,ppp);
-                            if r.clicked(){self.file_picker=None;self.file_name.clear();publish_observation(&self.dir,"ui-file-status","cancelled\n");}
+                            if r.clicked(){self.file_picker=None;self.file_name.clear();self.focus_needed=true;publish_observation(&self.dir,"ui-file-status","cancelled\n");}
                         });
                     }
                 }else{self.file_picker=None;}
@@ -806,7 +806,7 @@ impl eframe::App for Host{
                 self.open(w);self.chooser=false;
             }
         }
-        if let Some(op)=file_confirm{self.ui_photo_file(op);}
+        if let Some(op)=file_confirm{self.sync_surfaces();self.ui_photo_file(op);}
         if close_workspace{self.ui_close(false);}
         if close_document{self.ui_close(true);}
         if exit_preview&&self.peers.is_empty()&&self.pending.is_none(){
