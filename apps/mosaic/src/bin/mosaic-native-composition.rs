@@ -463,7 +463,11 @@ impl Host{
             self.quitting=true;publish(&self.dir,"reply",&format!("{seq} quit\n"));ctx.send_viewport_cmd(egui::ViewportCommand::Close);return;
         }
         let w=self.active().expect("active editor");
-        if op.starts_with("m1_"){assert!(self.dir.join("m1-fixture").is_file());}
+        if op.starts_with("m1_"){
+            let installed_test=self.dir.join("qa-preview").is_file()&&self.dir.join("qa-lifecycle-fixture").is_file()
+                &&matches!(w,Workspace::Vector|Workspace::Design|Workspace::Pdf)&&matches!(op,"m1_edit"|"m1_save");
+            assert!(self.dir.join("m1-fixture").is_file()||installed_test);
+        }
         if op.starts_with("link_"){assert!(self.dir.join("link-fixture").is_file());assert_eq!(w,if op=="link_reopen"{Workspace::Film}else{Workspace::Photo});}
         let p=self.peers.iter_mut().find(|p|p.w==w&&p.ready).expect("ready native editor");
         self.surfaces.accepts_input(p.id.unwrap()).expect("active surface");
@@ -540,9 +544,9 @@ impl Host{
                         publish_observation(&self.dir,"ui-close-status",&format!("{label}\n"));
                     },
                     "ui_close_document"=>{
-                        let (label,message)=if reply.starts_with("ui_doc_closed "){("closed","Saved Photo document closed. Workspace remains open.")}
+                        let (label,message)=if reply.starts_with("ui_doc_closed "){("closed","Saved native document closed. Workspace remains open.")}
                         else if reply.starts_with("ui_dirty "){("dirty","Unsaved changes. Save the document first.")}
-                        else if reply.starts_with("ui_documents "){("documents","Exactly one saved native Photo document required.")}
+                        else if reply.starts_with("ui_documents "){("documents","Exactly one saved native document required.")}
                         else{("unknown","Native document close could not be confirmed.")};
                         self.close_message=message.into();self.focus_needed=true;
                         publish_observation(&self.dir,"ui-document-close-status",&format!("{label}\n"));
@@ -560,7 +564,7 @@ impl Host{
     fn ui_close(&mut self,document:bool){
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
         let Some(w)=self.active()else{return;};
-        if (document&&w!=Workspace::Photo)||!matches!(w,Workspace::Photo|Workspace::Vector|Workspace::Design|Workspace::Pdf){
+        if !matches!(w,Workspace::Photo|Workspace::Vector|Workspace::Design|Workspace::Pdf){
             self.close_message="Empty-session close is not yet qualified for this engine.".into();return;
         }
         let Some(p)=self.peers.iter_mut().find(|p|p.w==w&&p.ready)else{return;};
@@ -704,7 +708,7 @@ impl eframe::App for Host{
                     let idle=self.pending.is_none()&&!self.chooser&&self.navigator.is_none()&&!self.shelf_open&&!self.output_open&&self.split.is_none();
                     let r=ui.add_enabled(supported&&ready&&idle,egui::Button::new("Close empty workspace"));record(&mut layout,"ui_close_workspace",&r,ppp);
                     if r.clicked(){close_workspace=true;}
-                    let r=ui.add_enabled(w==Some(Workspace::Photo)&&ready&&idle,egui::Button::new("Close saved Photo document"));record(&mut layout,"ui_close_document",&r,ppp);
+                    let r=ui.add_enabled(supported&&ready&&idle,egui::Button::new("Close saved native document"));record(&mut layout,"ui_close_document",&r,ppp);
                     if r.clicked(){close_document=true;}
                     let r=ui.add_enabled(self.peers.is_empty()&&self.pending.is_none(),egui::Button::new("Exit preview"));record(&mut layout,"ui_exit_preview",&r,ppp);
                     if r.clicked(){exit_preview=true;}

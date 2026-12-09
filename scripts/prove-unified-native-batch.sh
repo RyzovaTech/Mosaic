@@ -162,5 +162,8 @@ python3 scripts/qa_install.py stage --bins "$scratch/qa-binaries" --package "$sc
 python3 "$scratch/qa-install/launch.py" check --package "$scratch/qa-install" --commit "$commit" --acknowledge-internal
 timeout 240s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-session" --qa-package "$scratch/qa-install" --qa-commit "$commit" 2>&1 | tee "$scratch/qa-install.log"
 grep -Fx MOSAIC_M13_INSTALLED_NATIVE_CLOSE_GATE_PASS "$scratch/qa-install.log"
+for engine in vectorcraft designcraft pdfcraft; do
+  grep -Fx "MOSAIC_M13B_INSTALLED_DOCUMENT_CLOSE_PASS $engine" "$scratch/qa-install.log"
+done
 grep -Fx MOSAIC_M13_LOCAL_LAUNCH_ADMITTED "$scratch/qa-session/host.log"
 echo MOSAIC_M13_INTERNAL_INSTALL_GATE_PASS

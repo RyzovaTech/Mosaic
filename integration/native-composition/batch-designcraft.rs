@@ -18,6 +18,14 @@ impl NativeEditor for Editor{
         Some(NativeTabs{active:s.active().map(|d|d.uid),ids:s.documents().iter().map(|d|d.uid).collect()})
     }
     fn dirty(&self)->bool{self.0.session.documents().iter().any(|d|d.is_dirty())}
+    fn close_saved_document(&mut self,dir:&Path)->bool{
+        let s=&mut self.0.session;
+        let saved=dir.join("selected.designcraft");
+        if !confirmed_fixture_file(&saved)||s.documents().len()!=1||s.documents().iter().any(|d|d.is_dirty()){return false;}
+        if s.active().and_then(|d|d.path.as_deref())!=saved.to_str(){return false;}
+        let Some(i)=s.active_index()else{return false;};
+        s.close_document(i);s.documents().is_empty()
+    }
     fn verify_fixture(&mut self,_:&Context,dir:&Path){
         let s=&mut self.0.session;
         s.execute("frame.create",&json!({"rect":[0,0,100,100],"content":"text","text":"Mosaic hosted frame","caret":false})).unwrap();

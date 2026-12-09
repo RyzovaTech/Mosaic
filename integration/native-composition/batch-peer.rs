@@ -94,6 +94,11 @@ fn wait_attach(dir:&Path){
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+// Restrict the installed close action to the exact saved synthetic file.
+fn confirmed_fixture_file(path:&Path)->bool{
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).is_ok_and(|m|m.is_file()&&m.nlink()==1&&m.len()>0&&m.len()<=128*1024*1024)
+}
 fn m1_name(w:Workspace)->&'static str{match w{
     Workspace::Photo=>"selected.pcraft",Workspace::Vector=>"selected.vectorcraft",Workspace::Film=>"selected.fcproj",
     Workspace::Effects=>"selected.ecproj",Workspace::Light=>"catalog",Workspace::Design=>"selected.designcraft",Workspace::Pdf=>"selected.pdf",
@@ -104,7 +109,10 @@ struct Peer{
 }
 impl Peer {
     fn m1(&mut self,ctx:&Context,op:&str)->&'static str{
-        assert!(self.dir.parent().unwrap().join("m1-fixture").is_file(),"private synthetic document gate");
+        let root=self.dir.parent().unwrap();
+        let installed_test=root.join("qa-preview").is_file()&&root.join("qa-lifecycle-fixture").is_file()
+            &&matches!(Editor::WORKSPACE,Workspace::Vector|Workspace::Design|Workspace::Pdf)&&matches!(op,"m1_edit"|"m1_save");
+        assert!(root.join("m1-fixture").is_file()||installed_test,"private synthetic document gate");
         let action=match op{"m1_edit"=>Action::Edit,"m1_save"=>Action::SaveNew,"m1_open"=>Action::OpenSelected,"m1_finish"=>Action::Close,_=>unreachable!()};
         let dirty=NativeEditor::dirty(&self.editor);
         if let Err(fault)=self.flow.check(action,dirty){
