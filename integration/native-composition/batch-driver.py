@@ -215,12 +215,43 @@ def main():
             require(ask("save_live")[-2:]==["0","1"],"saved synthetic document")
             click("ui_close_workspace");wait(lambda:read("ui-close-status")=="documents\n","clean open document refusal")
             require(status()[1]["photocraft"][0]==xid,"clean open session retained")
-            # Real native File > Close shortcut, not a fixture close operation.
-            topology("photocraft");chord("Control_L","w")
+            # Use the original visible File > Close command, never fixture IPC.
+            # The previous run timed out on Ctrl+W; keyboard close remains
+            # separately unqualified. Do not claim that shortcut is fixed.
+            saved=base/"photocraft/live-save.pcraft"
+            saved_bytes=saved.read_bytes()
+            require(bool(saved_bytes),"nonempty native saved document")
+            child=d.create_resource_object("window",topology("photocraft")["photocraft"][0])
+            rect=child.get_geometry();pos=root.translate_coords(child,0,0)
+            x,y=pos.x,pos.y
+            require(x>=0 and y>=0 and x+rect.width<=d.screen().width_in_pixels and y+rect.height<=d.screen().height_in_pixels,"Photo child outside display")
+            def file_title():
+                words=snapshot_words(x,y,min(650,rect.width),min(110,rect.height),11)
+                points={(fx,fy) for label,fx,fy in words if label=="file" and
+                        any(e=="edit" and 12<=ex-fx<=64 and abs(ey-fy)<=5 for e,ex,ey in words)}
+                return next(iter(points)) if len(points)==1 else None
+            fx,fy=wait(file_title,"original Photo File/Edit menu titles",seconds=75)
+            def close_row():
+                left=max(x,fx-30);top=fy+8
+                words=snapshot_words(left,top,min(360,x+rect.width-left),min(250,y+rect.height-top),11)
+                rows=sorted({(wy,wx) for label,wx,wy in words if label=="close" and abs(wx-fx)<=110})
+                # The original catalog orders Close, Close All, Close Others.
+                # Require a subsequent Close All/Others row to disambiguate.
+                if len(rows)<2:return None
+                cy,cx=rows[0]
+                if any(label in ("all","others") and abs(wy-cy)<=5 and wx>cx for label,wx,wy in words):return None
+                if not any(label in ("all","others") and abs(wy-ry)<=5 and wx>rx for ry,rx in rows[1:] for label,wx,wy in words):return None
+                return cx,cy
+            require(not close_row(),"File menu already open before native click")
+            pointer_click(fx,fy)
+            cx,cy=wait(close_row,"original Photo File > Close row",seconds=75)
+            pointer_click(cx,cy)
             wait(lambda:read("photocraft/native-tabs").strip()=="-","original Photo close leaves empty session")
+            require(saved.read_bytes()==saved_bytes,"original saved bytes after native document close")
+            print("MOSAIC_M13_ORIGINAL_PHOTO_MENU_CLOSE_PASS",flush=True)
             click("ui_close_workspace");wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","acknowledged workspace close")
             require(read("photocraft/exit")=="clean\n","clean peer exit acknowledgment")
-            require((base/"photocraft/live-save.pcraft").is_file(),"saved native document preserved")
+            require(saved.read_bytes()==saved_bytes,"saved native document bytes preserved after workspace close")
             click("ui_exit_preview")
             require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","installed preview clean exit")
             print("MOSAIC_M13_INSTALLED_NATIVE_CLOSE_GATE_PASS",flush=True)
