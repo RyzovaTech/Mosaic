@@ -1,0 +1,24 @@
+Mosaic
+Copyright 2026 Ryzova and the respective Mosaic contributors.
+
+Mosaic-owned contributions are licensed under the Apache License, Version 2.0
+(see LICENSE). This notice does not transfer ownership of third-party work or
+alter the licenses, copyrights, notices, or separate asset and trademark terms
+of the original upstream projects.
+
+Mosaic is an independent creative-workspace project by Ryzova, based on the
+original PhotoCraft, VectorCraft, FilmCraft, EffectCraft, LightCraft,
+DesignCraft and PdfCraft projects by the ArtCraft Team and their contributors.
+With gratitude to the original creators and contributors. No affiliation,
+endorsement, certification or sponsorship is claimed.
+
+The original upstream source trees are retained under apps/<engine>/, with
+their original LICENSE-MIT, LICENSE-APACHE, NOTICE and additional attribution
+and license files. See docs/upstream-pins.json for exact source provenance.
+Third-party dependencies and assets retain their respective terms. ArtCraft
+marks are separately restricted under the upstream brand-license files and
+are not licensed by Mosaic's Apache-2.0 license.
+
+This is a development source notice, not a complete binary distribution
+notice bundle or a representation that redistribution rights are cleared.
+See docs/m11-licensing-attribution.md and docs/legal-review.json.
