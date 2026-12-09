@@ -13,6 +13,7 @@ use eframe::egui;
 use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest};
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use mosaic_core::native_ui::{parse_native_tabs,FocusOwner,focus_owner};
+use mosaic_core::{document_service::FileOperation,file_admission::preview_photo_path};
 use mosaic_core::{live_linking::{Coordinator,Ticket,Completion,Fault as LinkFault},universal_project::{UniversalProject,NodeId,LinkId,LinkMode,Representation}};
 use mosaic_core::resources::{Activity,activity,host_poll_ms,parse_rss_kib};
 use mosaic_core::output_center::{History,Readiness,package_readiness,native_frame_readiness,publish_package_png,publish_saved_png};
@@ -107,6 +108,7 @@ struct Host{
     project_mode:ProjectMode,project_message:String,
     link:Option<LinkFixture>,navigator:Option<Navigator>,
     about:Option<u8>,reduce_motion:bool,reveal_started:Option<Instant>,close_message:String,
+    file_picker:Option<FileOperation>,file_name:String,
     input_frame:u64,split:Option<Split>,low_resource:bool,resource_sample:Option<Instant>,resource_text:String,tabs_cache:Option<(Workspace,String,Option<usize>)>,output_open:bool,history:History,output_message:String,output_count:u64,restore_count:u64,
     shelf:Shelf,shelf_open:bool,shelf_query:String,shelf_filter:ShelfFilter,shelf_selected:Option<NodeId>,palette:bool,shelf_focus:bool,
 }
@@ -137,11 +139,11 @@ impl Host{
             assert!(restore_active.is_some());
         }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
-        self.about=None;
+        self.file_picker=None;self.about=None;
         if self.split.is_some_and(|s|!s.contains(w)){self.split=None;}
         if self.peers.iter().any(|p|p.w==w){self.chrome.open(w).unwrap();self.focus_needed=true;return;}
         // One attempt per workspace, not the previous global two-peer limit.
@@ -211,6 +213,7 @@ impl Host{
         if let Some(q)=self.pending.take(){
             if q.w==p.w{
                 if matches!(q.op.as_str(),"ui_close"|"ui_close_document"){self.close_message="Editor lost during close; clean shutdown was not confirmed.".into();publish_observation(&self.dir,if q.op=="ui_close"{"ui-close-status"}else{"ui-document-close-status"},"lost\n");}
+                else if matches!(q.op.as_str(),"ui_save_photo"|"ui_reopen_photo"){self.close_message="File operation outcome unknown; inspect retained files before retry.".into();publish_observation(&self.dir,"ui-file-status","lost\n");}
                 else{publish(&self.dir,"reply",&format!("{} lost\n",q.host_seq));}
             }
             else{self.pending=Some(q);}
@@ -228,7 +231,7 @@ impl Host{
         for (i,message) in lost.into_iter().rev(){self.lose(i,message);}
     }
     fn set_page(&mut self,page:Page){
-        self.about=None;
+        self.file_picker=None;self.about=None;
         if self.split.is_some_and(|s|!matches!(page,Page::Editor(w) if s.contains(w))){self.split=None;}
         self.chrome.focus(page).unwrap();self.chooser=false;self.navigator=None;self.shelf_open=false;self.output_open=false;self.focus_needed=true;
     }
@@ -494,9 +497,9 @@ impl Host{
                 let fields:Vec<_>=reply.split_whitespace().collect();
                 assert_eq!(fields.len(),7,"native reply shape");
                 if fields[0].parse::<u64>().unwrap()==pending.peer_seq{
-                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","m1_edit"=>"m1_edited","m1_save"=>"m1_saved","m1_open"|"m1_finish"=>fields[1],"ui_close"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"));fields[1]},"ui_close_document"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_doc_closed"));fields[1]},"probe"=>fields[1],"link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>{assert!(matches!(fields[1],"link_applied"|"link_refused"));fields[1]},"link_reopen"=>"link_reopened",_=>unreachable!()};
+                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","m1_edit"=>"m1_edited","m1_save"=>"m1_saved","m1_open"|"m1_finish"=>fields[1],"ui_close"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"));fields[1]},"ui_close_document"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_doc_closed"));fields[1]},"ui_save_photo"|"ui_reopen_photo"=>{assert!(matches!(fields[1],"ui_file_saved"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"));fields[1]},"probe"=>fields[1],"link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>{assert!(matches!(fields[1],"link_applied"|"link_refused"));fields[1]},"link_reopen"=>"link_reopened",_=>unreachable!()};
                     assert_eq!(fields[1],expected);
-                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"m1_edited"|"m1_saved"|"m1_opened"|"m1_closed"|"m1_dirty"|"m1_order"|"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"|"ui_doc_closed"|"link_edited"|"link_published"|"link_applied"|"link_refused"|"link_reopened"));
+                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"m1_edited"|"m1_saved"|"m1_opened"|"m1_closed"|"m1_dirty"|"m1_order"|"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"|"ui_doc_closed"|"ui_file_saved"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"|"link_edited"|"link_published"|"link_applied"|"link_refused"|"link_reopened"));
                     for field in &fields[2..]{let _:u64=field.parse().unwrap();}
                     pending.reply=Some(fields[1..].join(" "));
                 }
@@ -551,6 +554,13 @@ impl Host{
                         self.close_message=message.into();self.focus_needed=true;
                         publish_observation(&self.dir,"ui-document-close-status",&format!("{label}\n"));
                     },
+                    "ui_save_photo"|"ui_reopen_photo"=>{
+                        let label=match reply.split_whitespace().next().unwrap_or(""){
+                            "ui_file_saved"=>"saved","ui_file_opened"=>"opened","ui_file_dirty"=>"dirty","ui_file_exists"=>"exists","ui_file_invalid"=>"invalid",_=>"failed",
+                        };
+                        self.close_message=format!("Native Photo file operation: {label}.");
+                        self.focus_needed=true;publish_observation(&self.dir,"ui-file-status",&format!("{label}\n"));
+                    },
                     "link_publish_1"=>self.link_published(1),
                     "link_publish_2"=>self.link_published(2),
                     "link_apply_1"|"link_apply_2"=>{self.link_applied(reply.starts_with("link_refused "));return;},
@@ -560,6 +570,22 @@ impl Host{
             }
         }
         self.pending=Some(pending);
+    }
+    fn ui_photo_file(&mut self,op:FileOperation){
+        if !self.dir.join("qa-preview").is_file()||self.pending.is_some()||self.active()!=Some(Workspace::Photo)
+            ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
+        let Some(p)=self.peers.iter_mut().find(|p|p.w==Workspace::Photo&&p.ready)else{return;};
+        if self.surfaces.accepts_input(p.id.unwrap()).is_err(){return;}
+        if preview_photo_path(&p.dir,&self.file_name).is_err(){
+            self.close_message="Choose a portable .pcraft filename inside the private preview folder.".into();
+            publish_observation(&self.dir,"ui-file-status","invalid\n");return;
+        }
+        let command=match op{FileOperation::SaveNew=>"ui_save_photo",FileOperation::ReopenSaved=>"ui_reopen_photo"};
+        p.seq+=1;
+        publish(&p.dir,"ui-file-selection",&format!("{} {}\n",p.seq,self.file_name));
+        publish(&p.dir,"request",&format!("{} {command}\n",p.seq));
+        self.pending=Some(Pending{host_seq:0,peer_seq:p.seq,w:Workspace::Photo,op:command.into(),deadline:Instant::now()+Duration::from_secs(75),reply:None});
+        self.close_message="Checking native file operation…".into();publish_observation(&self.dir,"ui-file-status","pending\n");
     }
     fn ui_close(&mut self,document:bool){
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
@@ -606,7 +632,7 @@ impl eframe::App for Host{
         self.poll_pending();
         self.poll_attach();
         self.restore_step();self.observe_split_focus();
-        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;
+        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;let mut file_confirm=None;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
             ui.horizontal_wrapped(|ui|{
                 let mark=branding::logo(ui,20.,self.active().map_or(Mark::Full,Mark::Active));
@@ -707,14 +733,48 @@ impl eframe::App for Host{
                     let ready=self.peers.iter().any(|p|Some(p.w)==w&&p.ready);
                     let idle=self.pending.is_none()&&!self.chooser&&self.navigator.is_none()&&!self.shelf_open&&!self.output_open&&self.split.is_none();
                     let close_label=match w{Some(Workspace::Film|Workspace::Effects)=>"Close saved project and workspace",Some(Workspace::Light)=>"Flush catalog and close workspace",_=>"Close empty workspace"};
-                    let r=ui.add_enabled(w.is_some()&&ready&&idle,egui::Button::new(close_label));record(&mut layout,"ui_close_workspace",&r,ppp);
+                    let r=ui.add_enabled(w.is_some()&&ready&&idle&&self.file_picker.is_none(),egui::Button::new(close_label));record(&mut layout,"ui_close_workspace",&r,ppp);
                     if r.clicked(){close_workspace=true;}
-                    let r=ui.add_enabled(supported&&ready&&idle,egui::Button::new("Close saved native document"));record(&mut layout,"ui_close_document",&r,ppp);
+                    let r=ui.add_enabled(supported&&ready&&idle&&self.file_picker.is_none(),egui::Button::new("Close saved native document"));record(&mut layout,"ui_close_document",&r,ppp);
                     if r.clicked(){close_document=true;}
                     let r=ui.add_enabled(self.peers.is_empty()&&self.pending.is_none(),egui::Button::new("Exit preview"));record(&mut layout,"ui_exit_preview",&r,ppp);
                     if r.clicked(){exit_preview=true;}
                     if !self.close_message.is_empty(){ui.label(&self.close_message);}
                 });
+                if self.active()==Some(Workspace::Photo)&&self.peers.iter().any(|p|p.w==Workspace::Photo&&p.ready)
+                    &&self.pending.is_none()&&!self.chooser&&self.navigator.is_none()&&!self.shelf_open&&!self.output_open&&self.split.is_none(){
+                    ui.horizontal_wrapped(|ui|{
+                        let r=ui.button("Save new Photo file…");record(&mut layout,"ui_file_save",&r,ppp);
+                        if r.clicked(){self.file_picker=Some(FileOperation::SaveNew);self.file_name="live-save.pcraft".into();}
+                        let r=ui.button("Reopen Photo file…");record(&mut layout,"ui_file_open",&r,ppp);
+                        if r.clicked(){self.file_picker=Some(FileOperation::ReopenSaved);self.file_name.clear();}
+                    });
+                    if let Some(op)=self.file_picker{
+                        ui.label("Private synthetic QA folder — no external user files");
+                        if op==FileOperation::SaveNew{
+                            ui.horizontal(|ui|{
+                                ui.label("New filename");
+                                ui.add(egui::TextEdit::singleline(&mut self.file_name).char_limit(80));
+                            });
+                        }else if let Some(p)=self.peers.iter().find(|p|p.w==Workspace::Photo){
+                            let mut names:Vec<String>=fs::read_dir(&p.dir).into_iter().flatten().take(64)
+                                .filter_map(Result::ok).filter(|entry|entry.file_type().is_ok_and(|ft|ft.is_file()))
+                                .filter_map(|entry|entry.file_name().into_string().ok())
+                                .filter(|name|preview_photo_path(&p.dir,name).is_ok()).collect();
+                            names.sort();
+                            ui.horizontal_wrapped(|ui|{for name in names{
+                                let r=ui.selectable_label(self.file_name==name,&name);record(&mut layout,&format!("ui_file_choice_{name}"),&r,ppp);
+                                if r.clicked(){self.file_name=name;}
+                            }});
+                        }
+                        ui.horizontal(|ui|{
+                            let r=ui.add_enabled(!self.file_name.is_empty(),egui::Button::new("Confirm filename"));record(&mut layout,"ui_file_confirm",&r,ppp);
+                            if r.clicked(){file_confirm=self.file_picker.take();}
+                            let r=ui.button("Cancel");record(&mut layout,"ui_file_cancel",&r,ppp);
+                            if r.clicked(){self.file_picker=None;self.file_name.clear();publish_observation(&self.dir,"ui-file-status","cancelled\n");}
+                        });
+                    }
+                }else{self.file_picker=None;}
             }
             // Original document tabs stay in the original editor. A compact
             // count is derived from its live session, not from fixture commands.
@@ -746,6 +806,7 @@ impl eframe::App for Host{
                 self.open(w);self.chooser=false;
             }
         }
+        if let Some(op)=file_confirm{self.ui_photo_file(op);}
         if close_workspace{self.ui_close(false);}
         if close_document{self.ui_close(true);}
         if exit_preview&&self.peers.is_empty()&&self.pending.is_none(){
