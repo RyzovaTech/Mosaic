@@ -25,8 +25,10 @@ def main():
     parser.add_argument("--live-files-only",action="store_true")
     parser.add_argument("--m1-only",action="store_true")
     parser.add_argument("--link-only",action="store_true")
+    parser.add_argument("--qa-package",type=pathlib.Path)
+    parser.add_argument("--qa-commit")
     args=parser.parse_args()
-    require(sum((args.chooser_only,args.menu_preflight,args.restart_only,args.lifecycle_only,args.auto_restore,args.live_files_only,args.m1_only,args.link_only))<=1,"conflicting test modes")
+    require(sum((args.chooser_only,args.menu_preflight,args.restart_only,args.lifecycle_only,args.auto_restore,args.live_files_only,args.m1_only,args.link_only,args.qa_package is not None))<=1,"conflicting test modes")
     shell,bins,base=(path.resolve(strict=True) for path in (args.shell,args.bins,args.base))
     if args.m1_only:(base/"m1-fixture").write_text("private native document fixture\n")
     if args.link_only:(base/"link-fixture").write_text("private native artwork\n")
@@ -39,7 +41,12 @@ def main():
     for key,name in (("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_CACHE_HOME","cache"),("XDG_STATE_HOME","state"),("TMPDIR","tmp")):
         path=profile/name;path.mkdir();env[key]=str(path)
     log=(base/"host.log").open("w")
-    proc=subprocess.Popen([str(shell),"--private-native-composition"],env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+    command=[str(shell),"--private-native-composition"]
+    if args.qa_package:
+        require(bool(args.qa_commit),"exact internal QA commit required")
+        package=args.qa_package.resolve(strict=True)
+        command=["/usr/bin/python3",str(package/"launch.py"),"launch","--package",str(package),"--session",str(base),"--commit",args.qa_commit,"--acknowledge-internal"]
+    proc=subprocess.Popen(command,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
     d=display.Display();root=d.screen().root;seq=0
     def wait(fn,label,seconds=30,allow_exit=False):
         deadline=time.monotonic()+seconds
@@ -198,6 +205,26 @@ def main():
         # The host publishes layout during its first frame, before the X11 window is mapped.
         # Wait for the real mapping acknowledgment, not merely a metadata record.
         wait(lambda:host.get_attributes().map_state==X.IsViewable,"viewable Rust host before any topology assertion")
+        if args.qa_package:
+            require(status()==("home",{}),"installed preview starts empty")
+            open_editor("photocraft")
+            xid=status()[1]["photocraft"][0]
+            require(ask("edit")[-2:]==["1","1"],"dirty native document")
+            click("ui_close_workspace");wait(lambda:read("ui-close-status")=="dirty\n","authoritative dirty refusal")
+            require(status()[1]["photocraft"][0]==xid and ask("state")[-2:]==["1","1"],"dirty editor retained")
+            require(ask("save_live")[-2:]==["0","1"],"saved synthetic document")
+            click("ui_close_workspace");wait(lambda:read("ui-close-status")=="documents\n","clean open document refusal")
+            require(status()[1]["photocraft"][0]==xid,"clean open session retained")
+            # Real native File > Close shortcut, not a fixture close operation.
+            topology("photocraft");chord("Control_L","w")
+            wait(lambda:read("photocraft/native-tabs").strip()=="-","original Photo close leaves empty session")
+            click("ui_close_workspace");wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","acknowledged workspace close")
+            require(read("photocraft/exit")=="clean\n","clean peer exit acknowledgment")
+            require((base/"photocraft/live-save.pcraft").is_file(),"saved native document preserved")
+            click("ui_exit_preview")
+            require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","installed preview clean exit")
+            print("MOSAIC_M13_INSTALLED_NATIVE_CLOSE_GATE_PASS",flush=True)
+            return
         if args.chooser_only:
             wait(lambda:host.get_attributes().map_state==X.IsViewable,"viewable Rust host")
             topology("home")

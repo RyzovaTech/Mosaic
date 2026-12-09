@@ -163,6 +163,14 @@ impl Peer {
             "state"=>{if self.edited{self.editor.assert_edited();}"state"},
             "edit"=>{assert!(!self.edited);self.editor.edit();self.editor.assert_edited();assert!(NativeEditor::dirty(&self.editor));self.edited=true;"edited"},
             "close"=>{assert!(NativeEditor::dirty(&self.editor),"test must exercise dirty refusal");"refused"},
+            "ui_close"=>{
+                assert!(self.dir.parent().unwrap().join("qa-preview").is_file(),"internal preview only");
+                if NativeEditor::dirty(&self.editor){"ui_dirty"}
+                else if let Some(tabs)=self.editor.native_tabs(){
+                    if tabs.ids.is_empty()&&tabs.active.is_none(){self.finished=true;"ui_closed"}
+                    else{"ui_documents"}
+                }else{"ui_unknown"}
+            },
             "probe"=>self.editor.gesture(),
             "link_edit"|"link_publish_1"|"link_publish_2"|"link_apply_1"|"link_apply_2"|"link_reopen"=>{
                 assert!(self.dir.parent().unwrap().join("link-fixture").is_file()&&self.edited,"private edited link fixture only");

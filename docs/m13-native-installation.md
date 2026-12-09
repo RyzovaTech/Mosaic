@@ -1,0 +1,31 @@
+# M.13 first batch — internal native installation and lifecycle
+
+This is a local **synthetic QA-only** Linux x86-64 staging/launch path, not a public beta, system installer or production user-file editor. The earlier default worker application remains unchanged. The original seven editor source trees and lockfiles remain exact. M11 distribution is blocked; do not distribute staged files, publish archives or assume rights cleared. Astra's M12 admission report identified a missing authorized GUI environment, not a product defect. No Dot environment is provisioned here.
+
+## Local developer staging
+
+In a trusted, owner-authorized isolated Ubuntu 24.04-compatible QA machine, check out the exact candidate and provision the existing native CI runtime dependencies. Build the eight binaries locally using the existing locked build procedure, or use the existing same-run artifact verifier (with exact source checkout and run ID) on authorized internally staged inputs. Do not obtain or run untrusted binaries. The staging tool records local checksums and source identity but cannot attest that arbitrary input bytes originated from that commit. Existing source/CI verification is separate.
+
+Use a fresh private directory for the local session. The destination package must not exist; the input binary directory must contain exactly host, photocraft, vectorcraft, filmcraft, effectcraft, lightcraft, designcraft, pdfcraft.
+
+    commit=$(git rev-parse HEAD)
+    python3 scripts/qa_install.py stage --bins /trusted/verified-native --package /private/mosaic-qa --commit "$commit" --acknowledge-internal
+    python3 /private/mosaic-qa/launch.py check --package /private/mosaic-qa --commit "$commit" --acknowledge-internal
+    mkdir -m 700 /private/mosaic-session
+    MOSAIC_PRIVATE_XVFB=1 xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" python3 /private/mosaic-qa/launch.py launch --package /private/mosaic-qa --session /private/mosaic-session --commit "$commit" --acknowledge-internal
+
+For interactive viewing, use an already authorized isolated X11 display without a window manager, with an approved private view/input path. The headless xvfb-run command by itself does not provide GUI access to a Dot. The environment flag is an operator assertion, not isolation enforcement. Use a disposable VM with no real user files or credentials, and control network/clipboard/file access externally. The existing fixture host/peer IPC, fixed synthetic document creation, assert-based errors and abort cleanup are not production sandboxing. The launcher uses fresh profiles, checks binary hashes/ELF format/loader dependencies and preserves session files; it never deletes them or installs system-wide. Failed incomplete staging can remain and must be reviewed rather than overwritten. No signing or archive extraction. Source NOTICE and selected upstream license/brand/icon files included for internal evidence only, not a complete distribution bundle.
+
+## Native close boundary
+
+The local installed preview shows Close empty workspace and Exit preview. Photo, Vector, Design and PDF support a native tab snapshot; peer must confirm **no dirty documents, no open native document IDs, no active native document** in the command frame. Dirty or open documents refuse; unavailable tab projection refuses. Save/close through the original editor first. Film, Effects and Light are not qualified for this control. Pending/split/overlay sessions cannot start close. No implicit save/discard or force close added; native exit and clean acknowledgment required. Exit preview only with no live peers. Existing synthetic command/abort policy remains; no general real-user-file guarantees. Runtime test qualifies Photo only: dirty refusal, saved-but-open refusal, real original Ctrl+W, empty-session close, preserved saved bytes and clean host exit via actual staged launcher.
+
+## Remaining M13 phases
+
+- Complete per-engine close/idle and uncertain-exit handling; replace assertion/kill-based fixture lifecycle and private command channel.
+- Real native picker, document admission, save/update/reopen and crash recovery for actual user files; clipboard/IME, default host migration.
+- Platform-neutral native host architecture and Windows/macOS validation; Linux normal desktop/window-manager integration.
+- Qualified all-engine links and export, persistent project reopening, independent GUI QA and release-specific SBOM/notice/asset review.
+- Native OS installation, signing, upgrade/uninstall, rollback and legal clearance before public beta. No production installers or public release in this batch.
+
+CI retains all prior gates and adds local package integrity tests plus actual installed Linux preview native close test. No new public binary artifact uploads.
