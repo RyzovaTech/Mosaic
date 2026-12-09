@@ -66,6 +66,7 @@ trait NativeEditor: Sized {
     fn dirty(&self)->bool;
     fn native_tabs(&self)->Option<NativeTabs>{None}
     fn close_saved_document(&mut self,_:&Path)->bool{false}
+    fn close_saved_container(&mut self,_:&Path)->bool{false}
     fn edit(&mut self){panic!("not a staged edit fixture");}
     fn assert_edited(&mut self){panic!("not a staged edit fixture");}
     fn gesture(&mut self)->&'static str{"unsupported"}
@@ -111,7 +112,7 @@ impl Peer {
     fn m1(&mut self,ctx:&Context,op:&str)->&'static str{
         let root=self.dir.parent().unwrap();
         let installed_test=root.join("qa-preview").is_file()&&root.join("qa-lifecycle-fixture").is_file()
-            &&matches!(Editor::WORKSPACE,Workspace::Vector|Workspace::Design|Workspace::Pdf)&&matches!(op,"m1_edit"|"m1_save");
+            &&(matches!(Editor::WORKSPACE,Workspace::Vector|Workspace::Design|Workspace::Pdf|Workspace::Film|Workspace::Effects|Workspace::Light)&&matches!(op,"m1_edit"|"m1_save")||Editor::WORKSPACE==Workspace::Light&&op=="m1_open");
         assert!(root.join("m1-fixture").is_file()||installed_test,"private synthetic document gate");
         let action=match op{"m1_edit"=>Action::Edit,"m1_save"=>Action::SaveNew,"m1_open"=>Action::OpenSelected,"m1_finish"=>Action::Close,_=>unreachable!()};
         let dirty=NativeEditor::dirty(&self.editor);
@@ -178,6 +179,9 @@ impl Peer {
                 else if let Some(tabs)=self.editor.native_tabs(){
                     if tabs.ids.is_empty()&&tabs.active.is_none(){self.finished=true;"ui_closed"}
                     else{"ui_documents"}
+                }else if matches!(Editor::WORKSPACE,Workspace::Film|Workspace::Effects|Workspace::Light)
+                    &&self.editor.close_saved_container(&self.dir)&&!NativeEditor::dirty(&self.editor){
+                    self.finished=true;"ui_closed"
                 }else{"ui_unknown"}
             },
             "ui_close_document"=>{

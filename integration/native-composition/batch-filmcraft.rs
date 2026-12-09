@@ -26,6 +26,16 @@ impl NativeEditor for Editor{
     fn logic(&mut self,c:&Context,f:&mut Frame){self.0.logic(c,f);}
     fn draw(&mut self,u:&mut Ui,f:&mut Frame){self.0.ui(u,f);}
     fn dirty(&self)->bool{self.0.session.is_dirty()}
+    fn close_saved_container(&mut self,dir:&Path)->bool{
+        let s=&mut self.0.session;let path=dir.join("selected.fcproj");
+        // Film's close replaces the project with an untitled session. Never
+        // use a fabricated tab ID or force-close dirty work.
+        if s.is_dirty()||s.path.as_deref()!=path.to_str()||!confirmed_fixture_file(&path)
+            ||!s.jobs.is_empty()||!s.media_jobs.is_empty()||!s.mask_jobs.is_empty()
+            ||!s.scene_jobs.is_empty()||!s.stepped.is_empty(){return false;}
+        s.execute("file.closeProject",json!({"force":false})).is_ok_and(|v|v["closed"]==true)
+            &&s.path.is_none()&&!s.is_dirty()
+    }
     fn edit(&mut self){self.0.session.execute("markers.add",json!({"frame":0,"name":"Mosaic composition marker"})).unwrap();}
     fn assert_edited(&mut self){
         let info=self.0.session.execute("sequence.inspect",json!({})).unwrap();
