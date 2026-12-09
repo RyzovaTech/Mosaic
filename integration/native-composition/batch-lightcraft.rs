@@ -13,6 +13,17 @@ impl NativeEditor for Editor{
     fn logic(&mut self,c:&Context,_:&mut Frame){self.0.logic(c);}
     fn draw(&mut self,u:&mut Ui,_:&mut Frame){self.0.ui(u);}
     fn dirty(&self)->bool{self.0.session.unsaved().is_some()}
+    fn close_saved_container(&mut self,dir:&Path)->bool{
+        let s=&mut self.0.session;let path=dir.join("catalog");
+        // Catalogs autosave and close by flushing a journal/snapshot, not
+        // by pretending a photo is a document tab. A failed flush refuses.
+        if s.unsaved().is_some()||!std::fs::symlink_metadata(&path).is_ok_and(|m|m.is_dir())
+            ||!s.library.as_ref().is_some_and(|lib|lib.on_disk&&lib.dir==path)
+            ||!lightcraft_engine::library::is_library(&path){return false;}
+        s.close_library().is_ok()&&s.unsaved().is_none()
+        // Keep the lock until normal peer destruction; shutdown still drains
+        // the original renderer before a clean exit is acknowledged.
+    }
     fn verify_fixture(&mut self,_:&Context,dir:&Path){
         let s=&mut self.0.session;
         s.persist().unwrap();s.flush_log().unwrap();assert!(s.unsaved().is_none());

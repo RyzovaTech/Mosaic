@@ -465,7 +465,7 @@ impl Host{
         let w=self.active().expect("active editor");
         if op.starts_with("m1_"){
             let installed_test=self.dir.join("qa-preview").is_file()&&self.dir.join("qa-lifecycle-fixture").is_file()
-                &&matches!(w,Workspace::Vector|Workspace::Design|Workspace::Pdf)&&matches!(op,"m1_edit"|"m1_save");
+                &&(matches!(w,Workspace::Vector|Workspace::Design|Workspace::Pdf|Workspace::Film|Workspace::Effects|Workspace::Light)&&matches!(op,"m1_edit"|"m1_save")||w==Workspace::Light&&op=="m1_open");
             assert!(self.dir.join("m1-fixture").is_file()||installed_test);
         }
         if op.starts_with("link_"){assert!(self.dir.join("link-fixture").is_file());assert_eq!(w,if op=="link_reopen"{Workspace::Film}else{Workspace::Photo});}
@@ -528,7 +528,7 @@ impl Host{
                 self.peers.remove(i);if self.split.is_some_and(|s|s.contains(pending.w)){self.split=None;}
                 self.chrome.close(pending.w,CloseState::EmptyAndIdle).unwrap();
                 self.focus_needed=true;
-                if pending.op=="ui_close"{self.close_message="Workspace closed after native empty-session acknowledgment.".into();publish_observation(&self.dir,"ui-close-status","closed\n");}
+                if pending.op=="ui_close"{self.close_message="Workspace closed after native lifecycle acknowledgment.".into();publish_observation(&self.dir,"ui-close-status","closed\n");}
                 else{publish(&self.dir,"reply",&format!("{} {reply}\n",pending.host_seq));}
                 return;
             }
@@ -564,7 +564,7 @@ impl Host{
     fn ui_close(&mut self,document:bool){
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
         let Some(w)=self.active()else{return;};
-        if !matches!(w,Workspace::Photo|Workspace::Vector|Workspace::Design|Workspace::Pdf){
+        if document&&!matches!(w,Workspace::Photo|Workspace::Vector|Workspace::Design|Workspace::Pdf){
             self.close_message="Empty-session close is not yet qualified for this engine.".into();return;
         }
         let Some(p)=self.peers.iter_mut().find(|p|p.w==w&&p.ready)else{return;};
@@ -706,7 +706,8 @@ impl eframe::App for Host{
                     let supported=w.is_some_and(|v|matches!(v,Workspace::Photo|Workspace::Vector|Workspace::Design|Workspace::Pdf));
                     let ready=self.peers.iter().any(|p|Some(p.w)==w&&p.ready);
                     let idle=self.pending.is_none()&&!self.chooser&&self.navigator.is_none()&&!self.shelf_open&&!self.output_open&&self.split.is_none();
-                    let r=ui.add_enabled(supported&&ready&&idle,egui::Button::new("Close empty workspace"));record(&mut layout,"ui_close_workspace",&r,ppp);
+                    let close_label=match w{Some(Workspace::Film|Workspace::Effects)=>"Close saved project and workspace",Some(Workspace::Light)=>"Flush catalog and close workspace",_=>"Close empty workspace"};
+                    let r=ui.add_enabled(w.is_some()&&ready&&idle,egui::Button::new(close_label));record(&mut layout,"ui_close_workspace",&r,ppp);
                     if r.clicked(){close_workspace=true;}
                     let r=ui.add_enabled(supported&&ready&&idle,egui::Button::new("Close saved native document"));record(&mut layout,"ui_close_document",&r,ppp);
                     if r.clicked(){close_document=true;}

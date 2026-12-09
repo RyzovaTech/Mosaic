@@ -16,6 +16,17 @@ impl NativeEditor for Editor{
     fn logic(&mut self,c:&Context,f:&mut Frame){self.0.logic(c,f);}
     fn draw(&mut self,u:&mut Ui,f:&mut Frame){self.0.ui(u,f);}
     fn dirty(&self)->bool{self.0.session.is_dirty()}
+    fn close_saved_container(&mut self,dir:&Path)->bool{
+        let s=&mut self.0.session;let path=dir.join("selected.ecproj");
+        // The original Effects close command does not guard dirty state.
+        // Recheck the authoritative native state before invoking it.
+        if s.is_dirty()||s.path.as_deref()!=path.to_str()||!confirmed_fixture_file(&path)
+            ||s.render_job.is_some()||s.track_job.is_some()||s.mask_job.is_some()
+            ||s.warp_job.is_some()||s.camera_job.is_some()||s.roto_job.is_some()
+            ||!s.warp_pending.is_empty()||!s.camera_pending.is_empty()||!s.roto_pending.is_empty()
+            ||!s.offloaded.is_empty()||!s.tasks.is_empty(){return false;}
+        s.execute("file.closeProject",json!({})).is_ok()&&s.path.is_none()&&!s.is_dirty()
+    }
     fn verify_fixture(&mut self,_:&Context,dir:&Path){
         let s=&mut self.0.session;
         s.execute("layer.newSolid",json!({"name":"Mosaic hosted solid"})).unwrap();assert!(s.is_dirty());
