@@ -1,3 +1,4 @@
+mod branding;
 mod controller;
 mod preview;
 mod claims;
@@ -101,12 +102,14 @@ impl eframe::App for Mosaic{
         self.poll_tabs(ctx);
         self.guard_quit(ctx);
         egui::TopBottomPanel::top("workspaces").show(ctx,|ui|{
-            ui.horizontal(|ui|{ui.heading("Mosaic");ui.label("Experimental native workspace · 2D.3");});
+            ui.horizontal(|ui|{branding::logo(ui,20.,branding::Mark::Active(self.active));ui.heading("Mosaic");ui.label("Experimental worker workspace · not the native integration host");});
             egui::ScrollArea::horizontal().id_salt("workspace-tabs").show(ui,|ui|{
                 ui.horizontal(|ui|{
                     for w in Workspace::ALL{
                         let count=self.tabs.items().iter().filter(|t|t.workspace==w).count();
-                        if ui.selectable_label(self.active==w,format!("{} ({count})",w.name())).clicked(){self.active=w;}
+                        let r=ui.selectable_label(self.active==w,format!("{} ({count})",w.name()));
+                        branding::underline(ui,&r,w,self.active==w);
+                        if r.clicked(){self.active=w;}
                     }
                 });
             });
@@ -260,7 +263,7 @@ impl Mosaic{
 }
 fn main()->eframe::Result<()>{
     let smoke=std::env::args().any(|a|a=="--ci-frame-smoke");
-    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1150.0,760.0]).with_min_inner_size([760.0,480.0]),..Default::default()};
+    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1150.0,760.0]).with_min_inner_size([760.0,480.0]).with_icon(std::sync::Arc::new(branding::icon())),..Default::default()};
     eframe::run_native("Mosaic — Experimental workspace",options,Box::new(move|cc|{
         cc.egui_ctx.set_visuals(egui::Visuals::dark());Ok(Box::new(Mosaic::new(&cc.egui_ctx,smoke)))
     }))

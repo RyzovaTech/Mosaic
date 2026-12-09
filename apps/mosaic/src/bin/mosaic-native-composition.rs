@@ -5,7 +5,10 @@ fn main(){eprintln!("Native composition experiment is Linux/X11 only.");}
 fn main()->eframe::Result{linux::run()}
 
 #[cfg(target_os="linux")]
+#[path="../branding.rs"] mod branding;
+#[cfg(target_os="linux")]
 mod linux {
+use super::branding::{self,Mark};
 use eframe::egui;
 use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest};
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
@@ -103,6 +106,7 @@ struct Host{
     saved:SessionManifest,restore_queue:Vec<Workspace>,restore_active:Option<Workspace>,restore_running:bool,
     project_mode:ProjectMode,project_message:String,
     link:Option<LinkFixture>,navigator:Option<Navigator>,
+    about:Option<u8>,reduce_motion:bool,reveal_started:Option<Instant>,
     input_frame:u64,split:Option<Split>,low_resource:bool,resource_sample:Option<Instant>,resource_text:String,tabs_cache:Option<(Workspace,String,Option<usize>)>,output_open:bool,history:History,output_message:String,output_count:u64,restore_count:u64,
     shelf:Shelf,shelf_open:bool,shelf_query:String,shelf_filter:ShelfFilter,shelf_selected:Option<NodeId>,palette:bool,shelf_focus:bool,
 }
@@ -133,10 +137,11 @@ impl Host{
             assert!(restore_active.is_some());
         }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
+        self.about=None;
         if self.split.is_some_and(|s|!s.contains(w)){self.split=None;}
         if self.peers.iter().any(|p|p.w==w){self.chrome.open(w).unwrap();self.focus_needed=true;return;}
         // One attempt per workspace, not the previous global two-peer limit.
@@ -220,6 +225,7 @@ impl Host{
         for (i,message) in lost.into_iter().rev(){self.lose(i,message);}
     }
     fn set_page(&mut self,page:Page){
+        self.about=None;
         if self.split.is_some_and(|s|!matches!(page,Page::Editor(w) if s.contains(w))){self.split=None;}
         self.chrome.focus(page).unwrap();self.chooser=false;self.navigator=None;self.shelf_open=false;self.output_open=false;self.focus_needed=true;
     }
@@ -364,7 +370,7 @@ impl Host{
             can_link:self.dir.join("link-fixture").is_file()&&self.link.is_none()&&self.can_publish_artwork()}
     }
     fn show_shelf(&mut self,palette:bool){
-        self.navigator=None;self.chooser=false;self.output_open=false;self.shelf_open=true;self.palette=palette;
+        self.about=None;self.navigator=None;self.chooser=false;self.output_open=false;self.shelf_open=true;self.palette=palette;
         self.shelf_query.clear();self.shelf_filter=ShelfFilter::All;self.shelf_selected=None;
         self.shelf_focus=true;self.focus_needed=true;
         if let ProjectMode::Project(p)=&self.project_mode{self.shelf.bind(p.project());}
@@ -564,16 +570,19 @@ impl eframe::App for Host{
         let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
             ui.horizontal_wrapped(|ui|{
+                let mark=branding::logo(ui,20.,self.active().map_or(Mark::Full,Mark::Active));
+                record(&mut layout,"brand_mark",&mark,ppp);
                 ui.heading("Mosaic");
                 let r=ui.selectable_label(self.chrome.active()==Page::Home,"Home");record(&mut layout,"home",&r,ppp);
                 if r.clicked(){page=Some(Page::Home);}
                 for &w in self.chrome.open_tabs(){
                     let r=ui.selectable_label(self.active()==Some(w),w.name());record(&mut layout,&format!("tab_{}",slug(w)),&r,ppp);
+                    branding::underline(ui,&r,w,self.active()==Some(w));
                     if r.clicked(){page=Some(Page::Editor(w));}
                 }
                 let r=ui.add_enabled(self.peers.len()<Workspace::ALL.len()&&self.pending.is_none(),egui::Button::new("+ Workspace"));record(&mut layout,"plus",&r,ppp);
                 if r.clicked(){
-                    self.chooser=!self.chooser;self.navigator=None;self.shelf_open=false;self.output_open=false;self.split=None;
+                    self.about=None;self.chooser=!self.chooser;self.navigator=None;self.shelf_open=false;self.output_open=false;self.split=None;
                     // The host owns chooser input while it is visible. Do not
                     // let the currently selected peer retain keyboard focus.
                     self.focus_needed=true;
@@ -587,7 +596,7 @@ impl eframe::App for Host{
                     let r=ui.add_enabled(self.pending.is_none()&&matches!(self.project_mode,ProjectMode::Project(_)),egui::Button::new("Shelf"));record(&mut layout,"asset_shelf",&r,ppp);
                     if r.clicked(){self.show_shelf(false);}
                     let r=ui.add_enabled(self.pending.is_none()&&(matches!(self.project_mode,ProjectMode::Project(_))||self.link.is_some()),egui::Button::new("Outputs"));record(&mut layout,"output_center",&r,ppp);
-                    if r.clicked(){self.output_open=true;self.shelf_open=false;self.navigator=None;self.chooser=false;self.focus_needed=true;self.output_message.clear();}
+                    if r.clicked(){self.about=None;self.output_open=true;self.shelf_open=false;self.navigator=None;self.chooser=false;self.focus_needed=true;self.output_message.clear();}
                 });
             }
             if self.dir.join("link-fixture").is_file(){
@@ -595,7 +604,7 @@ impl eframe::App for Host{
                 ui.horizontal_wrapped(|ui|{
                     let r=ui.add_enabled(self.pending.is_none(),egui::Button::new("Links"));record(&mut layout,"link_navigator",&r,ppp);
                     if r.clicked(){
-                        self.navigator=if self.navigator.is_some(){None}else{Some(Navigator::new(self.active().unwrap_or(Workspace::Photo)))};
+                        self.about=None;self.navigator=if self.navigator.is_some(){None}else{Some(Navigator::new(self.active().unwrap_or(Workspace::Photo)))};
                         self.chooser=false;self.shelf_open=false;self.output_open=false;self.focus_needed=true;
                     }
                     let r=ui.add_enabled(available,egui::Button::new(if self.link.is_none(){"Link to Film"}else{"Publish changes"}));record(&mut layout,"publish_artwork",&r,ppp);
@@ -692,6 +701,7 @@ impl eframe::App for Host{
             self.show_shelf(true);
             println!("MOSAIC_M6_CHROME_SHORTCUT_ADMITTED");
         }
+        if self.about.is_some()&&ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.about=None;self.focus_needed=true;}
         if self.output_open&&ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.output_open=false;self.focus_needed=true;}
         if self.shelf_open&&ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.shelf_open=false;self.focus_needed=true;}
         if self.navigator.is_some()&&ctx.input(|i|i.key_pressed(egui::Key::Escape)){
@@ -887,7 +897,59 @@ impl eframe::App for Host{
                     }
                 }else{self.split=None;self.focus_needed=true;}
             }else if self.active().is_none(){
-                ui.heading("Mosaic Home");
+                if let Some(view)=self.about{
+                    ui.horizontal(|ui|{
+                        ui.heading("About Mosaic");
+                        let r=ui.button("Back to Home");record(&mut layout,"about_back",&r,ppp);
+                        if r.clicked(){self.about=None;self.focus_needed=true;}
+                    });
+                    ui.horizontal_wrapped(|ui|{
+                        for (index,label,key) in [(0,"Overview","about_overview"),(1,"Apache 2.0","about_license"),(2,"NOTICE","about_notice")]{
+                            let r=ui.selectable_label(view==index,label);record(&mut layout,key,&r,ppp);
+                            if r.clicked(){self.about=Some(index);}
+                        }
+                    });
+                    egui::ScrollArea::vertical().id_salt(("mosaic-legal",view)).show(ui,|ui|{
+                        match view{
+                            1=>{ui.heading("Apache License, Version 2.0");ui.label(branding::LICENSE);},
+                            2=>{ui.heading("Mosaic NOTICE");ui.label(branding::NOTICE);},
+                            _=>{
+                                branding::logo(ui,76.,Mark::Full);
+                                ui.heading(format!("Mosaic {}",env!("CARGO_PKG_VERSION")));
+                                ui.label(branding::TAGLINE);ui.label("by Ryzova");ui.label(branding::ATTRIBUTION);
+                                ui.label("Independent experimental workspace; no ArtCraft endorsement or affiliation is claimed.");
+                                ui.label("Mosaic-owned contributions: Apache-2.0. Original engines: MIT OR Apache-2.0 (subject to separate assets and trademark terms).");
+                                for w in Workspace::ALL{
+                                    ui.horizontal(|ui|{ui.colored_label(branding::accent(w),"●");ui.label(branding::craft_name(w));ui.label("Original source, license and NOTICE retained");});
+                                }
+                                ui.label("Full upstream license and attribution files: apps/<engine>/LICENSE-MIT, LICENSE-APACHE, NOTICE and additional asset notices in the source repository.");
+                                ui.label("Public distribution blocked: third-party rights, complete notices and platform readiness remain under review.");
+                            }
+                        }
+                    });
+                }else{
+                ui.horizontal(|ui|{
+                    let n=self.reveal_started.map_or(7,|t|branding::revealed(t.elapsed().as_millis(),self.reduce_motion));
+                    let mark=branding::logo(ui,76.,Mark::Reveal(n));
+                    record(&mut layout,"welcome_mark",&mark,ppp);
+                    if n<7{ctx.request_repaint_after(Duration::from_millis(40));}
+                    ui.vertical(|ui|{
+                        ui.heading("M O S A I C");
+                        ui.label(branding::TAGLINE);
+                        ui.label("by Ryzova");
+                        ui.label(branding::ATTRIBUTION);
+                    });
+                });
+                ui.horizontal_wrapped(|ui|{
+                    let r=ui.button("About Mosaic");record(&mut layout,"about_open",&r,ppp);
+                    if r.clicked(){self.about=Some(0);self.chooser=false;self.focus_needed=true;}
+                    let r=ui.checkbox(&mut self.reduce_motion,"Reduce motion");record(&mut layout,"reduce_motion",&r,ppp);
+                    if r.changed(){self.reveal_started=None;}
+                    let r=ui.add_enabled(!self.reduce_motion,egui::Button::new("Play welcome animation"));record(&mut layout,"welcome_replay",&r,ppp);
+                    if r.clicked(){self.reveal_started=Some(Instant::now());}
+                });
+                ui.separator();
+                ui.label("Open source. Connected creativity. • Private native experiment");
                 if self.dir.join("resource-fixture").is_file(){
                     ui.label("Resource monitor • RSS KiB per process, not unique RAM or GPU memory");
                     ui.monospace(&self.resource_text);
@@ -923,6 +985,7 @@ impl eframe::App for Host{
                     }
                 }
                 if !self.project_message.is_empty(){ui.label(&self.project_message);}
+                }
             }
             else if let Some((w,message))=self.faults.iter().find(|(w,_)|Some(*w)==self.active()){
                 ui.heading("Workspace unavailable");ui.label(message);
@@ -948,6 +1011,10 @@ impl eframe::App for Host{
         // Do not issue any native requests until the close acknowledgement is consumed.
         if !self.pending.as_ref().is_some_and(|p|matches!(p.op.as_str(),"finish"|"crash"|"m1_finish")){self.sync_surfaces();}
         publish_observation(&self.dir,"layout",&layout);self.write_status();
+        if self.dir.join("resource-fixture").is_file(){
+            let n=self.reveal_started.map_or(7,|t|branding::revealed(t.elapsed().as_millis(),self.reduce_motion));
+            publish_observation(&self.dir,"brand-status",&format!("{} {} {}\n",self.about.map_or("home",|v|match v{1=>"license",2=>"notice",_=>"about"}),u8::from(self.reduce_motion),n));
+        }
         if self.dir.join("link-fixture").is_file(){
             let status=self.split.map_or_else(||"single\n".to_owned(),|s|format!("{} {} {} {} {}\n",s.axis.label(),slug(s.first),slug(s.second),s.share(),self.active().map(slug).unwrap_or("home")));
             publish_observation(&self.dir,"split-status",&status);
@@ -1019,7 +1086,7 @@ pub fn run()->eframe::Result{
     assert_eq!(std::env::var("MOSAIC_PRIVATE_XVFB").as_deref(),Ok("1"));
     let dir=PathBuf::from(std::env::var_os("MOSAIC_BATCH_DIR").expect("private batch directory")).canonicalize().unwrap();
     let bins=PathBuf::from(std::env::var_os("MOSAIC_PEER_BIN_DIR").expect("trusted binary directory")).canonicalize().unwrap();
-    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1280.,840.]).with_title("Mosaic — native composition experiment"),..Default::default()};
+    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1280.,840.]).with_title("Mosaic — native composition experiment").with_icon(std::sync::Arc::new(branding::icon())),..Default::default()};
     eframe::run_native("Mosaic native composition",options,Box::new(move|cc|Ok(Box::new(Host::new(cc,dir,bins)))))
 }
 #[cfg(test)]

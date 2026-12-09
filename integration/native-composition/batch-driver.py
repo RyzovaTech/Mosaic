@@ -565,8 +565,53 @@ def main():
             require(status()==("home",{}) and not any((base/n).exists() for n in ("photocraft","filmcraft","vectorcraft","effectcraft","lightcraft","designcraft","pdfcraft")),"no eager native engine directories")
             require(not any(pathlib.Path(f"/proc/{proc.pid}/task").glob("*/children")) or not any(f.read_text().strip() for f in pathlib.Path(f"/proc/{proc.pid}/task").glob("*/children")),"no eager native child process")
             print("MOSAIC_M9_LAZY_STARTUP_PASS",flush=True)
+            # Verify actual native icon and actual painted welcome tiles, not a mockup.
+            from Xlib import Xatom
+            palette=(0x4285F4,0xF5AD42,0x9269DC,0xE667AE,0x44B6BC,0xE96464,0x49AE75)
+            coords=((22,22),(50,22),(78,22),(22,50),(78,50),(22,78),(78,78))
+            def native_icon():
+                prop=host.get_full_property(d.intern_atom("_NET_WM_ICON"),Xatom.CARDINAL)
+                if prop is None:return None
+                data=tuple(int(v) for v in prop.value)
+                require(len(data)==10002 and data[:2]==(100,100),"unexpected actual native icon")
+                require(all(data[2+y*100+x]==0xFF000000|color for (x,y),color in zip(coords,palette)),"native icon tile pixels")
+                return data
+            initial_icon=wait(native_icon,"native Mosaic icon")
+            wait(lambda:read("brand-status")=="home 1 7\n","full reduced-motion welcome")
+            def painted_welcome():
+                pos=layout_position("welcome_mark")
+                if pos is None:return False
+                g=host.get_geometry();x,y=pos
+                # Crop actual root pixels. The seven centers are safely inside each tile.
+                raw=subprocess.run(["import","-limit","thread","1","-silent","-window","root","-crop",
+                    f"76x76+{g.x+x-38}+{g.y+y-38}","+repage","-depth","8","rgb:-"],check=True,capture_output=True,timeout=20).stdout
+                require(len(raw)==76*76*3,"actual welcome crop size")
+                for (tx,ty),color in zip(coords,palette):
+                    offset=(round(ty*.76)*76+round(tx*.76))*3
+                    if max(abs(raw[offset+c]-((color>>(16-8*c))&255)) for c in range(3))>5:return False
+                return True
+            wait(painted_welcome,"actual welcome logo pixels")
+            click("about_open");wait(lambda:read("brand-status").startswith("about "),"About opened")
+            click("about_license");wait(lambda:read("brand-status").startswith("license "),"Apache license view")
+            click("about_notice");wait(lambda:read("brand-status").startswith("notice "),"NOTICE view")
+            require(status()==("home",{}),"About must not initialize engines")
+            click("about_back");wait(lambda:read("brand-status")=="home 1 7\n","return from About")
+            click("reduce_motion");wait(lambda:read("brand-status")=="home 0 7\n","optional animation enabled")
+            click("welcome_replay");wait(lambda:read("brand-status")=="home 0 7\n","welcome completes")
+            click("reduce_motion");wait(lambda:read("brand-status")=="home 1 7\n","reduced motion restored")
+            print("MOSAIC_M12_WELCOME_ICON_LEGAL_PASS",flush=True)
             open_editor("photocraft")
+            require(native_icon()==initial_icon,"desktop icon must not change on active workspace")
             require(ask("edit")[-2:]==["1","1"],"dirty Photo fixture")
+            brand_photo_xid=status()[1]["photocraft"][0]
+            brand_keys=int(ask("state")[3])
+            select("home");click("about_open")
+            wait(lambda:read("brand-status").startswith("about "),"About with retained dirty native editor")
+            require(d.get_input_focus().focus.id==host.id,"About owns focus")
+            chord("Escape");wait(lambda:read("brand-status").startswith("home "),"Escape from About")
+            select("photocraft")
+            require(status()[1]["photocraft"][0]==brand_photo_xid and int(ask("state")[3])==brand_keys and ask("state")[-2:]==["1","1"],"About changed dirty editor or forwarded key")
+            print("MOSAIC_M12_ABOUT_NATIVE_STATE_PASS",flush=True)
             open_editor("vectorcraft")
             photo_xid=status()[1]["photocraft"][0]
             def sample(engine):
