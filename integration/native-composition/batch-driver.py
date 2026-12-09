@@ -77,7 +77,8 @@ def main():
     def chrome_frame():
         fields=read("chrome-input-frame").split()
         return tuple(map(int,fields)) if len(fields)==5 else None
-    def click(name,button=1):
+    def click(name,button=1,terminal=False):
+        require(not terminal or (name=="ui_exit_preview" and button==1),"terminal click is reserved for Exit preview")
         # Observe a stable layout on successive actual host frames. XSync
         # only synchronizes with the server, not egui's event processing.
         require(button in (1,3),"unsupported chrome test mouse button")
@@ -105,6 +106,14 @@ def main():
             down=wait(pressed,"egui button press "+name,seconds=10)
         finally:
             xtest.fake_input(d,X.ButtonRelease,button);d.sync()
+        if terminal:
+            # Exit preview is a terminal action: the host can destroy its
+            # window before publishing another frame. Require the specific
+            # real button admission plus clean process exit, not just any exit.
+            require(proc.wait(timeout=30)==0,"installed preview exit code")
+            require(read("ui-exit-admitted")=="accepted\n","actual Exit preview action admission")
+            require(read("exit")=="clean\n","installed preview clean exit record")
+            return
         def released():
             frame=chrome_frame()
             return frame if frame and frame[0]>down[0] and frame[index]==0 else None
@@ -232,8 +241,9 @@ def main():
             click("ui_close_workspace");wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","acknowledged workspace close")
             require(read("photocraft/exit")=="clean\n","clean peer exit acknowledgment")
             require(saved.read_bytes()==saved_bytes,"saved native document bytes preserved after workspace close")
-            click("ui_exit_preview")
-            require(proc.wait(timeout=30)==0 and read("exit")=="clean\n","installed preview clean exit")
+            require(status()==("home",{}) and not read("exit") and not read("ui-exit-admitted"),"fresh empty host before terminal click")
+            click("ui_exit_preview",terminal=True)
+            require(saved.read_bytes()==saved_bytes,"saved native bytes preserved after host exit")
             print("MOSAIC_M13_INSTALLED_NATIVE_CLOSE_GATE_PASS",flush=True)
             return
         if args.chooser_only:

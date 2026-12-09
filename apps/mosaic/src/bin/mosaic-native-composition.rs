@@ -744,6 +744,7 @@ impl eframe::App for Host{
         if close_workspace{self.ui_close(false);}
         if close_document{self.ui_close(true);}
         if exit_preview&&self.peers.is_empty()&&self.pending.is_none(){
+            publish_observation(&self.dir,"ui-exit-admitted","accepted\n");
             self.quitting=true;ctx.send_viewport_cmd(egui::ViewportCommand::Close);return;
         }
         // Ctrl+K belongs to Mosaic only when its chrome already owns input.
