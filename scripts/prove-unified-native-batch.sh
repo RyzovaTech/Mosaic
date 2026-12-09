@@ -139,6 +139,9 @@ grep -Fx MOSAIC_R13_SEVEN_CONCURRENT_PASS "$scratch/lifecycle.log"
 grep -Fx MOSAIC_R13_LIFECYCLE_PASS "$scratch/lifecycle.log"
 grep -Fx MOSAIC_M9_LAZY_STARTUP_PASS "$scratch/lifecycle.log"
 grep -Fx MOSAIC_M9_RESOURCE_POLICY_PASS "$scratch/lifecycle.log"
+grep -Fx MOSAIC_M12_WELCOME_ICON_LEGAL_PASS "$scratch/lifecycle.log"
+grep -Fx MOSAIC_M12_ABOUT_NATIVE_STATE_PASS "$scratch/lifecycle.log"
+echo MOSAIC_M12_BRAND_NATIVE_GATE_PASS
 echo MOSAIC_M9_RESOURCE_GATE_PASS
 for engine in vectorcraft filmcraft effectcraft lightcraft designcraft pdfcraft; do
   grep -Fx "MOSAIC_M24_HOME_INPUT_ISOLATION_PASS $engine" "$scratch/lifecycle.log"

@@ -26,3 +26,7 @@ jobs:
             echo "Unexpected distribution approval"
             exit 1
           fi
+      - name: Verify embedded Mosaic legal text copies
+        run: |
+          cmp LICENSE apps/mosaic/assets/legal/LICENSE
+          cmp NOTICE apps/mosaic/assets/legal/NOTICE
