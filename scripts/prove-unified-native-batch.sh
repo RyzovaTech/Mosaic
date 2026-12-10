@@ -165,6 +165,7 @@ grep -Fx MOSAIC_M13_INSTALLED_NATIVE_CLOSE_GATE_PASS "$scratch/qa-install.log"
 grep -Fx MOSAIC_M13C_SCOPED_PHOTO_PICKER_PASS "$scratch/qa-install.log"
 grep -Fx MOSAIC_M13C_SCOPED_FILM_PICKER_PASS "$scratch/qa-install.log"
 grep -Fx MOSAIC_M13C_SCOPED_VECTOR_PICKER_PASS "$scratch/qa-install.log"
+grep -Fx MOSAIC_M13C_SCOPED_EFFECTS_PICKER_PASS "$scratch/qa-install.log"
 for engine in vectorcraft designcraft pdfcraft; do
   grep -Fx "MOSAIC_M13B_INSTALLED_DOCUMENT_CLOSE_PASS $engine" "$scratch/qa-install.log"
 done

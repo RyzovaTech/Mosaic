@@ -574,7 +574,7 @@ impl Host{
     fn ui_native_file(&mut self,op:FileOperation){
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()
             ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
-        let Some(w)=self.active().filter(|w|matches!(w,Workspace::Photo|Workspace::Film|Workspace::Vector))else{return;};
+        let Some(w)=self.active().filter(|w|matches!(w,Workspace::Photo|Workspace::Film|Workspace::Vector|Workspace::Effects))else{return;};
         let Some(p)=self.peers.iter_mut().find(|p|p.w==w&&p.ready)else{return;};
         if self.surfaces.accepts_input(p.id.unwrap()).is_err(){return;}
         if preview_native_path(w,&p.dir,&self.file_name).is_err(){
@@ -742,11 +742,11 @@ impl eframe::App for Host{
                     if r.clicked(){exit_preview=true;}
                     if !self.close_message.is_empty(){ui.label(&self.close_message);}
                 });
-                if let Some(w)=self.active().filter(|w|matches!(w,Workspace::Photo|Workspace::Film|Workspace::Vector)&&self.peers.iter().any(|p|p.w==*w&&p.ready)
+                if let Some(w)=self.active().filter(|w|matches!(w,Workspace::Photo|Workspace::Film|Workspace::Vector|Workspace::Effects)&&self.peers.iter().any(|p|p.w==*w&&p.ready)
                     &&self.pending.is_none()&&!self.chooser&&self.navigator.is_none()&&!self.shelf_open&&!self.output_open&&self.split.is_none()){
                     ui.horizontal_wrapped(|ui|{
                         let r=ui.button(format!("Save new {} file…",w.name()));record(&mut layout,"ui_file_save",&r,ppp);
-                        if r.clicked(){self.file_picker=Some(FileOperation::SaveNew);self.file_name=match w{Workspace::Photo=>"live-save.pcraft",Workspace::Film=>"live-save.fcproj",Workspace::Vector=>"live-save.vectorcraft",_=>unreachable!()}.into();self.focus_needed=true;}
+                        if r.clicked(){self.file_picker=Some(FileOperation::SaveNew);self.file_name=match w{Workspace::Photo=>"live-save.pcraft",Workspace::Film=>"live-save.fcproj",Workspace::Vector=>"live-save.vectorcraft",Workspace::Effects=>"live-save.ecproj",_=>unreachable!()}.into();self.focus_needed=true;}
                         let r=ui.button(format!("Reopen {} file…",w.name()));record(&mut layout,"ui_file_open",&r,ppp);
                         if r.clicked(){self.file_picker=Some(FileOperation::ReopenSaved);self.file_name.clear();self.focus_needed=true;}
                     });

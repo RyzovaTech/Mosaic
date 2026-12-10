@@ -25,7 +25,7 @@ pub fn preview_photo_path(dir:&Path,name:&str)->io::Result<PathBuf>{
     preview_native_path(Workspace::Photo,dir,name)
 }
 pub fn preview_native_path(workspace:Workspace,dir:&Path,name:&str)->io::Result<PathBuf>{
-    let suffix=match workspace{Workspace::Photo=>".pcraft",Workspace::Film=>".fcproj",Workspace::Vector=>".vectorcraft",_=>return Err(invalid("unsupported preview file workspace"))};
+    let suffix=match workspace{Workspace::Photo=>".pcraft",Workspace::Film=>".fcproj",Workspace::Vector=>".vectorcraft",Workspace::Effects=>".ecproj",_=>return Err(invalid("unsupported preview file workspace"))};
     let stem=name.strip_suffix(suffix).ok_or_else(||invalid("workspace native extension required"))?;
     if !dir.is_absolute()||stem.is_empty()||name.len()>80||!stem.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_'))||!portable_name(name){
         return Err(invalid("single portable native filename required"));
@@ -100,6 +100,14 @@ mod tests{
             assert!(preview_native_path(Workspace::Vector,&dir,name).is_err(),"{name:?}");
         }
         assert!(preview_native_path(Workspace::Film,&dir,"x.vectorcraft").is_err());
+    }
+    #[test]fn effects_preview_names_are_workspace_specific(){
+        let dir=std::env::temp_dir().join("mosaic-effects-picker");
+        assert_eq!(preview_native_path(Workspace::Effects,&dir,"live-save.ecproj").unwrap(),dir.join("live-save.ecproj"));
+        for name in ["../x.ecproj","/tmp/x.ecproj","x.pcraft","x.fcproj","x.vectorcraft","x.ecproj.tmp","CON.ecproj"]{
+            assert!(preview_native_path(Workspace::Effects,&dir,name).is_err(),"{name:?}");
+        }
+        assert!(preview_native_path(Workspace::Film,&dir,"x.ecproj").is_err());
     }
     #[test]fn selected_file_is_copied_without_overwrite_or_source_mutation(){
         let root=std::env::temp_dir().join(format!("mosaic-file-import-{}",std::process::id()));
