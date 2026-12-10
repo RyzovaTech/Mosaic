@@ -20,6 +20,14 @@ impl SelectedFile{
     /// Consume the result; actual native save/open still requires a safe session.
     pub fn into_path(self)->PathBuf{self.path}
 }
+/// Private preview filename boundary, not an OS picker or unrestricted path grant.
+pub fn preview_photo_path(dir:&Path,name:&str)->io::Result<PathBuf>{
+    let stem=name.strip_suffix(".pcraft").ok_or_else(||invalid("Photo native extension required"))?;
+    if !dir.is_absolute()||stem.is_empty()||name.len()>80||!stem.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_'))||!portable_name(name){
+        return Err(invalid("single portable Photo filename required"));
+    }
+    Ok(dir.join(name))
+}
 fn invalid(s:&str)->io::Error{io::Error::new(io::ErrorKind::InvalidInput,s)}
 fn portable_name(name:&str)->bool{
     if name.is_empty()||name.len()>100||name=="."||name==".."||name.ends_with('.')||name.ends_with(' '){return false;}
@@ -64,6 +72,14 @@ pub fn import_selected(selection:SelectedFile,package:&Path,name:&str,max_bytes:
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn private_photo_names_cannot_escape_peer_directory(){
+        let dir=std::env::temp_dir().join("mosaic-private-picker");
+        assert_eq!(preview_photo_path(&dir,"live-save.pcraft").unwrap(),dir.join("live-save.pcraft"));
+        for name in ["../escape.pcraft","/tmp/x.pcraft","nested/x.pcraft","x\\y.pcraft","CON.pcraft",".pcraft","x.pdf","x.pcraft.tmp","a b.pcraft","a\n.pcraft"]{
+            assert!(preview_photo_path(&dir,name).is_err(),"{name:?}");
+        }
+        assert!(preview_photo_path(Path::new("relative"),"x.pcraft").is_err());
+    }
     #[test]fn selected_file_is_copied_without_overwrite_or_source_mutation(){
         let root=std::env::temp_dir().join(format!("mosaic-file-import-{}",std::process::id()));
         fs::create_dir(&root).unwrap();let source=root.join("native.pcraft");fs::write(&source,b"native bytes").unwrap();

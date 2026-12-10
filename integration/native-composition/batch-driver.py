@@ -166,6 +166,29 @@ def main():
         for k in keys:xtest.fake_input(d,X.KeyPress,k)
         for k in reversed(keys):xtest.fake_input(d,X.KeyRelease,k)
         d.sync()
+    def native_edit_chord(editor,expected,*names):
+        # Keep modifiers physically down across an observed native frame.
+        # No duplicate command retry or synthetic engine undo/redo.
+        topology(editor)
+        before=ask("probe")
+        keys=[d.keysym_to_keycode(XK.string_to_keysym(n)) for n in names]
+        require(all(keys) and len(keys)>=2,"valid native shortcut")
+        held=[]
+        try:
+            for k in keys[:-1]:
+                xtest.fake_input(d,X.KeyPress,k);held.append(k)
+            d.sync()
+            armed=wait(lambda:(v if int((v:=ask("probe"))[1])>int(before[1]) else None),
+                       editor+" native modifier frame",seconds=10)
+            topology(editor)
+            xtest.fake_input(d,X.KeyPress,keys[-1]);held.append(keys[-1]);d.sync()
+            down=wait(lambda:(v if int((v:=ask("probe"))[3])>int(armed[3]) else None),
+                      editor+" native shortcut press",seconds=10)
+        finally:
+            for k in reversed(held):xtest.fake_input(d,X.KeyRelease,k)
+            d.sync()
+        wait(lambda:int(ask("probe")[3])>int(down[3]),editor+" native shortcut release",seconds=10)
+        wait(lambda:ask("probe")[0]==expected,editor+" original "+expected+" pixels",seconds=20)
     def pointer_click(x,y):
         xtest.fake_input(d,X.MotionNotify,x=x,y=y)
         xtest.fake_input(d,X.ButtonPress,1)
@@ -223,7 +246,34 @@ def main():
             require(status()[1]["photocraft"][0]==xid and ask("state")[-2:]==["1","1"],"dirty editor retained")
             click("ui_close_document");wait(lambda:read("ui-document-close-status")=="dirty\n","document close refuses dirty native document")
             require(status()[1]["photocraft"][0]==xid and ask("state")[-2:]==["1","1"],"dirty document close preserved native edits")
-            require(ask("save_live")[-2:]==["0","1"],"saved synthetic document")
+            # Use real visible picker controls in the installed preview. No
+            # fixture save IPC is substituted for the actual picker action.
+            invalid=base/"photocraft/invalid.pcraft";invalid.write_bytes(b"invalid synthetic Photo file")
+            picker_keys=int(ask("state")[3])
+            click("ui_file_save")
+            wait(lambda:d.get_input_focus().focus.id==host.id,"picker owns native keyboard focus")
+            click("ui_file_cancel")
+            wait(lambda:d.get_input_focus().focus.id==xid,"cancel restores native Photo focus")
+            require(int(ask("state")[3])==picker_keys,"picker does not forward native keys")
+            require(read("ui-file-status")=="cancelled\n" and not (base/"photocraft/live-save.pcraft").exists(),"cancel has no save side effect")
+            click("ui_file_open");click("ui_file_choice_invalid.pcraft");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="dirty\n","dirty reopen refused")
+            require(ask("state")[-2:]==["1","1"],"dirty reopen preserved original native pixels")
+            click("ui_file_save");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="saved\n","real UI native save")
+            require(ask("state")[-2:]==["0","1"],"saved synthetic document")
+            picker_saved=base/"photocraft/live-save.pcraft";picker_bytes=picker_saved.read_bytes()
+            click("ui_file_save");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="exists\n","picker save collision refused")
+            require(picker_saved.read_bytes()==picker_bytes,"picker never overwrites saved bytes")
+            click("ui_file_open");click("ui_file_choice_invalid.pcraft");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="failed\n","invalid native decode refused")
+            require(ask("state")[-2:]==["0","1"],"failed decode preserves original native document")
+            click("ui_file_open");click("ui_file_choice_live-save.pcraft");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="opened\n","real UI native reopen")
+            require(ask("probe")[0]=="redo" and picker_saved.read_bytes()==picker_bytes,"native reopened pixels and saved bytes")
+            require(status()[1]["photocraft"][0]==xid,"picker retains actual native workspace")
+            print("MOSAIC_M13C_SCOPED_PHOTO_PICKER_PASS",flush=True)
             click("ui_close_workspace");wait(lambda:read("ui-close-status")=="documents\n","clean open document refusal")
             require(status()[1]["photocraft"][0]==xid,"clean open session retained")
             # Actual Mosaic preview UI action; the peer executes the original
@@ -822,10 +872,8 @@ def main():
         require(ask("edit")[-2:]==["1","1"],"Photo dirty fixture")
         require(ask("close")[0]=="refused","Photo dirty close")
         # Exercise the original editor shortcut, not a synthetic engine undo call.
-        chord("Control_L","z")
-        wait(lambda:ask("probe")[0]=="undo","original Photo undo pixels",seconds=20)
-        chord("Control_L","Shift_L","z")
-        wait(lambda:ask("probe")[0]=="redo","original Photo redo pixels",seconds=20)
+        native_edit_chord("photocraft","undo","Control_L","z")
+        native_edit_chord("photocraft","redo","Control_L","Shift_L","z")
         print("MOSAIC_R12_PHOTO_NATIVE_UNDO_REDO_PASS",flush=True)
         remaining=("filmcraft",) if args.menu_preflight else ("filmcraft","vectorcraft","effectcraft","lightcraft","designcraft","pdfcraft")
         for name in remaining:
@@ -853,10 +901,8 @@ def main():
                         require(ask("state")[-2:]==["1","1"],f"{editor} dirty state after switch {turn+1}")
                         require(ask("probe")[0]=="redo",f"{editor} original content before undo")
                         # Trigger the originals' Edit commands through XTEST, never fixture IPC.
-                        chord("Control_L","z")
-                        wait(lambda:ask("probe")[0]=="undo",f"{editor} native Undo after switch",seconds=20)
-                        chord("Control_L","Shift_L","z")
-                        wait(lambda:ask("probe")[0]=="redo",f"{editor} native Redo after switch",seconds=20)
+                        native_edit_chord(editor,"undo","Control_L","z")
+                        native_edit_chord(editor,"redo","Control_L","Shift_L","z")
                         require(ask("state")[-2:]==["1","1"],f"{editor} original content restored")
                         topology(editor)
                 print("MOSAIC_R12_PHOTO_FILM_SWITCH_COMMANDS_PASS",flush=True)

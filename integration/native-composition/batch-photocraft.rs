@@ -45,8 +45,10 @@ impl NativeEditor for Editor{
         // Explicit internal preview action: only the single, clean, already
         // published synthetic native document. Never save or discard implicitly.
         if NativeEditor::dirty(self)||self.app.session.documents().len()!=1{return false;}
-        let saved=dir.join("live-save.pcraft");
-        if !saved.is_file()||self.app.session.active().and_then(|d|d.path.as_deref())!=saved.to_str(){return false;}
+        let Some(active)=self.app.session.active().and_then(|d|d.path.as_deref()).map(PathBuf::from)else{return false;};
+        let Some(name)=active.file_name().and_then(|v|v.to_str())else{return false;};
+        let Ok(saved)=file_admission::preview_photo_path(dir,name)else{return false;};
+        if active!=saved||!confirmed_fixture_file(&saved){return false;}
         self.app.run("file.close",json!({})).is_ok()&&self.app.session.documents().is_empty()
     }
     fn edit(&mut self){
