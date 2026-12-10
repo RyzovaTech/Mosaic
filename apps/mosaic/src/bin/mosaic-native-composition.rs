@@ -582,7 +582,7 @@ impl Host{
         self.sync_surfaces();
         // Fixed executable and arguments; no shell or IPC-supplied command.
         // Timeout bounds the helper lifetime; this is Linux/X11 private QA.
-        match Command::new("/usr/bin/timeout").arg("90s").arg("/usr/bin/zenity")
+        match Command::new("/usr/bin/timeout").arg("--foreground").arg("90s").arg("/usr/bin/zenity")
             .args(["--file-selection","--title=Mosaic private Photo import","--file-filter=PhotoCraft | *.pcraft"])
             .arg(format!("--filename={}/",inbox.display()))
             .env("GDK_BACKEND","x11").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn(){

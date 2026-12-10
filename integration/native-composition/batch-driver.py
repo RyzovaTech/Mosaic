@@ -313,11 +313,47 @@ def main():
             wait(lambda:read("ui-os-dialog-status")=="cancelled\n","actual OS dialog cancel")
             require(not os_target.exists(),"system cancel does not import")
             wait(lambda:d.get_input_focus().focus.id==xid,"native focus restored after OS cancel")
-            os_dialog()
-            subprocess.run(["xdotool","key","ctrl+l"],check=True,timeout=5)
-            subprocess.run(["xdotool","type","--clearmodifiers",str(os_source)],check=True,timeout=10)
-            subprocess.run(["xdotool","key","Return"],check=True,timeout=5)
-            wait(lambda:read("ui-os-dialog-status")=="selection-processed\n","actual OS dialog selection")
+            wid=os_dialog()
+            def chooser_focused():
+                # A location entry can be constructed after the top-level
+                # GTK window maps. Never type into the underlying editor.
+                window=d.create_resource_object("window",int(wid))
+                try:
+                    return window.get_attributes().map_state==X.IsViewable and d.get_input_focus().focus.id==int(wid)
+                except Exception:
+                    return False
+            wait(chooser_focused,"mapped focused GTK dialog")
+            time.sleep(.75)
+            require(chooser_focused(),"GTK focus before opening location entry")
+            subprocess.run(["xdotool","key","--delay","150","ctrl+l"],check=True,timeout=5)
+            time.sleep(.75)
+            require(chooser_focused(),"GTK focus before location entry")
+            subprocess.run(["xdotool","key","--delay","100","ctrl+a"],check=True,timeout=5)
+            subprocess.run(["xdotool","type","--clearmodifiers","--delay","45",str(os_source)],check=True,timeout=20)
+            time.sleep(.75)
+            require(chooser_focused(),"GTK focus before committing location")
+            subprocess.run(["xdotool","key","--delay","150","Return"],check=True,timeout=5)
+            # GTK may resolve a typed location into a selected file on the
+            # first Enter rather than accepting the dialog. Allow that real
+            # interaction to settle before a separate confirmation. Never
+            # send a second Enter after the chooser has closed or lost focus.
+            until=time.monotonic()+3
+            while time.monotonic()<until and read("ui-os-dialog-status")=="selecting\n" and chooser_focused():
+                time.sleep(.1)
+            if read("ui-os-dialog-status")=="selecting\n" and chooser_focused():
+                subprocess.run(["xdotool","key","--delay","150","Return"],check=True,timeout=5)
+            def dialog_selected():
+                result=read("ui-os-dialog-status").strip()
+                if result and result!="selecting":
+                    require(result=="selection-processed","system picker outcome: "+result)
+                    return True
+                return False
+            try:
+                wait(dialog_selected,"actual OS dialog selection")
+            except Exception:
+                print("OS dialog status:",repr(read("ui-os-dialog-status")),"import:",repr(read("ui-import-status")),"focus:",d.get_input_focus().focus,flush=True)
+                print("OS dialog visible windows:",subprocess.run(["xdotool","search","--onlyvisible","--name","Mosaic private Photo import"],capture_output=True,text=True,timeout=5).stdout,flush=True)
+                raise
             require(read("ui-import-status")=="imported\n" and os_target.read_bytes()==picker_bytes and os_source.read_bytes()==picker_bytes,"OS selected native copy and source integrity")
             require(ask("probe")[0]=="redo" and status()[1]["photocraft"][0]==xid,"system picker leaves original editor unchanged")
             print("MOSAIC_M13C_OS_PHOTO_DIALOG_PASS",flush=True)
