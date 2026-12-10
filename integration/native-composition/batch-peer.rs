@@ -198,7 +198,7 @@ impl Peer {
                 }else{"ui_unknown"}
             },
             "ui_save_native"|"ui_reopen_native"=>{
-                assert!(self.dir.parent().unwrap().join("qa-preview").is_file()&&matches!(Editor::WORKSPACE,Workspace::Photo|Workspace::Film),"private supported native picker only");
+                assert!(self.dir.parent().unwrap().join("qa-preview").is_file()&&matches!(Editor::WORKSPACE,Workspace::Photo|Workspace::Film|Workspace::Vector),"private supported native picker only");
                 let selection=self.dir.join("ui-file-selection");
                 let path=(||{
                     let m=std::fs::symlink_metadata(&selection).ok()?;
