@@ -20,9 +20,10 @@ impl NativeEditor for Editor{
     fn dirty(&self)->bool{self.0.session.documents().iter().any(|d|d.is_dirty())}
     fn close_saved_document(&mut self,dir:&Path)->bool{
         let s=&mut self.0.session;
-        let saved=dir.join("selected.designcraft");
-        if !confirmed_fixture_file(&saved)||s.documents().len()!=1||s.documents().iter().any(|d|d.is_dirty()){return false;}
-        if s.active().and_then(|d|d.path.as_deref())!=saved.to_str(){return false;}
+        let Some(active)=s.active().and_then(|d|d.path.as_deref()).map(PathBuf::from)else{return false;};
+        let Some(name)=active.file_name().and_then(|n|n.to_str())else{return false;};
+        let Ok(saved)=file_admission::preview_native_path(Workspace::Design,dir,name)else{return false;};
+        if active!=saved||!confirmed_fixture_file(&saved)||s.documents().len()!=1||s.documents().iter().any(|d|d.is_dirty()){return false;}
         let Some(i)=s.active_index()else{return false;};
         s.close_document(i);s.documents().is_empty()
     }
@@ -35,6 +36,48 @@ impl NativeEditor for Editor{
         let i=s.active_index().unwrap();s.close_document(i);
         s.execute("file.open",&json!({"path":path})).unwrap();assert!(!s.doc().unwrap().is_dirty());
         let i=s.active_index().unwrap();s.close_document(i);
+    }
+    fn gesture(&mut self)->&'static str{
+        let Some(expected)=self.1.as_ref()else{return "unsupported";};
+        match self.0.session.execute("document.inspect",&json!({})){
+            Ok(info) if &info["stories"]==expected=>"redo",_=>"other",
+        }
+    }
+    fn preview_file(&mut self,_:&Context,op:FileOperation,path:&Path)->Result<(),FileFault>{
+        let s=&mut self.0.session;
+        if s.documents().len()!=1{return Err(FileFault::Unsupported);}
+        let old=s.active_index().ok_or(FileFault::Native)?;
+        let doc=s.doc().map_err(|_|FileFault::Native)?;
+        let uid=doc.uid;let prior=doc.path.clone();let dirty=doc.is_dirty();
+        match op{
+            FileOperation::SaveNew=>{
+                match path.symlink_metadata(){Ok(_)=>return Err(FileFault::AlreadyExists),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(_)=>return Err(FileFault::InvalidPath)}
+                let stage=path.with_extension("mosaic-copy-stage");
+                std::fs::create_dir(&stage).map_err(|_|FileFault::Native)?;
+                let result=(||{
+                    let source=stage.join("copy.designcraft");
+                    s.execute("file.saveACopy",&json!({"path":source,"embedLinks":true})).map_err(|_|FileFault::Native)?;
+                    use std::io::Read;
+                    let mut bytes=Vec::new();
+                    std::fs::File::open(&source).map_err(|_|FileFault::Native)?.take(128*1024*1024+1).read_to_end(&mut bytes).map_err(|_|FileFault::Native)?;
+                    if bytes.is_empty()||bytes.len()>128*1024*1024{return Err(FileFault::Native);}
+                    publish_fixture_bytes(Workspace::Design,path,&bytes).map_err(|e|if e.kind()==std::io::ErrorKind::AlreadyExists{FileFault::AlreadyExists}else{FileFault::Native})?;
+                    let current=s.doc().map_err(|_|FileFault::Native)?;
+                    if current.uid!=uid||current.path!=prior||current.is_dirty()!=dirty{return Err(FileFault::NotClean);}
+                    Ok(())
+                })();
+                if let Err(e)=std::fs::remove_dir_all(stage){eprintln!("private Design copy cleanup: {e}");}
+                result
+            },
+            FileOperation::ReopenSaved=>{
+                if dirty{return Err(FileFault::Dirty);}
+                s.execute("file.open",&json!({"path":path})).map_err(|_|FileFault::Native)?;
+                if s.documents().len()!=2||s.active_index()==Some(old)||s.doc().map_or(true,|d|d.uid==uid||d.is_dirty()||d.path.as_deref()!=path.to_str()){return Err(FileFault::NotClean);}
+                s.close_document(old);
+                if s.documents().len()!=1{return Err(FileFault::Native);}
+                Ok(())
+            },
+        }
     }
     fn m1_edit(&mut self){
         let s=&mut self.0.session;

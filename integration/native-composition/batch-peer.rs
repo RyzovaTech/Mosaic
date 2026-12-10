@@ -76,6 +76,7 @@ trait NativeEditor: Sized {
     fn verify_fixture(&mut self,ctx:&Context,dir:&Path);
     fn close_restored(&mut self){panic!("not a restart fixture");}
     fn live_file(&mut self,_:FileOperation,_:&Path)->Result<(),FileFault>{Err(FileFault::Unsupported)}
+    fn preview_file(&mut self,_:&Context,op:FileOperation,path:&Path)->Result<(),FileFault>{self.live_file(op,path)}
     fn link_edit(&mut self){panic!("unsupported fixture source");}
     fn link_publish(&mut self,_:&Path,_:u64){panic!("unsupported fixture source");}
     fn link_apply(&mut self,_:&Path,_:u64)->bool{panic!("unsupported fixture target");}
@@ -198,7 +199,7 @@ impl Peer {
                 }else{"ui_unknown"}
             },
             "ui_save_native"|"ui_reopen_native"=>{
-                assert!(self.dir.parent().unwrap().join("qa-preview").is_file()&&matches!(Editor::WORKSPACE,Workspace::Photo|Workspace::Film|Workspace::Vector|Workspace::Effects),"private supported native picker only");
+                assert!(self.dir.parent().unwrap().join("qa-preview").is_file() ,"private supported native picker only");
                 let selection=self.dir.join("ui-file-selection");
                 let path=(||{
                     let m=std::fs::symlink_metadata(&selection).ok()?;
@@ -212,9 +213,9 @@ impl Peer {
                 if operation==FileOperation::ReopenSaved&&NativeEditor::dirty(&self.editor){"ui_file_dirty"}
                 else if !self.editor.preview_file_ready(){"ui_file_invalid"}
                 else if let Some(path)=path{
-                    if operation==FileOperation::ReopenSaved&&!confirmed_fixture_file(&path){"ui_file_invalid"}
-                    else{match self.editor.live_file(operation,&path){
-                        Ok(()) if operation==FileOperation::SaveNew=>"ui_file_saved",
+                    if Editor::WORKSPACE!=Workspace::Light&&operation==FileOperation::ReopenSaved&&!confirmed_fixture_file(&path){"ui_file_invalid"}
+                    else{match self.editor.preview_file(ctx,operation,&path){
+                        Ok(()) if operation==FileOperation::SaveNew=>match Editor::WORKSPACE{Workspace::Design=>"ui_file_copied",Workspace::Light=>"ui_file_flushed",_=>"ui_file_saved"},
                         Ok(())=>{self.edited=false;"ui_file_opened"},
                         Err(FileFault::Dirty)=>"ui_file_dirty",
                         Err(FileFault::AlreadyExists)=>"ui_file_exists",

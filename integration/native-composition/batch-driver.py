@@ -337,10 +337,44 @@ def main():
                     require(ask("probe")[0]=="redo" and ask("state")[-2]=="0" and status()[1][name][0]==peer and target.read_bytes()==payload,"Vector native reopened pixels and bytes")
                     print("MOSAIC_M13C_SCOPED_VECTOR_PICKER_PASS",flush=True)
                 else:
-                    result=ask("m1_save")
-                    require(result[0]=="m1_saved" and result[-2]=="0",name+" real native save")
-                    target=base/name/filename
-                    payload=target.read_bytes();require(bool(payload),name+" native saved bytes")
+                    design=name=="designcraft"
+                    suffix="designcraft" if design else "pdf"
+                    selected="live-copy.designcraft" if design else "live-save.pdf"
+                    bad=base/name/("invalid."+suffix);bad.write_bytes(b"invalid native payload")
+                    original_tabs=read(name+"/native-tabs").strip()
+                    require(ask("probe")[0]=="redo",name+" native edited content")
+                    click("ui_file_save");click("ui_file_cancel")
+                    require(read("ui-file-status")=="cancelled\n" and not (base/name/selected).exists(),name+" cancel")
+                    click("ui_file_open");click("ui_file_choice_invalid."+suffix);click("ui_file_confirm")
+                    wait(lambda:read("ui-file-status")=="dirty\n",name+" dirty reopen")
+                    require(ask("probe")[0]=="redo" and read(name+"/native-tabs").strip()==original_tabs,name+" original native identity/content")
+                    click("ui_file_save");click("ui_file_confirm")
+                    wait(lambda:read("ui-file-status")==("copied\n" if design else "saved\n"),name+" native copy/save")
+                    target=base/name/selected;payload=target.read_bytes();require(bool(payload),name+" saved bytes")
+                    require(ask("probe")[0]=="redo" and ask("state")[-2]==("1" if design else "0") and read(name+"/native-tabs").strip()==original_tabs,name+" correct native save acknowledgment")
+                    click("ui_file_save");click("ui_file_confirm")
+                    wait(lambda:read("ui-file-status")=="exists\n",name+" collision refusal")
+                    require(target.read_bytes()==payload,name+" no overwrite")
+                    if design:
+                        # Preserve prior fixture Save As lifecycle gate. A copy
+                        # is NOT a save of the original; only then reopen cleanly.
+                        click("ui_close_document");wait(lambda:read("ui-document-close-status")=="dirty\n","Design copy leaves original dirty")
+                        click("ui_close_workspace");wait(lambda:read("ui-close-status")=="dirty\n","Design copy cannot authorize close")
+                        result=ask("m1_save")
+                        require(result[0]=="m1_saved" and result[-2]=="0","Design original fixture save before clean reopen")
+                        original=base/name/filename
+                        retained.append((original,original.read_bytes()))
+                    click("ui_file_open");click("ui_file_choice_invalid."+suffix);click("ui_file_confirm")
+                    wait(lambda:read("ui-file-status")=="failed\n",name+" invalid decode")
+                    require(ask("probe")[0]=="redo" and read(name+"/native-tabs").strip()==original_tabs and ask("state")[-2]=="0",name+" invalid decode preserves native content")
+                    click("ui_file_open");click("ui_file_choice_"+selected);click("ui_file_confirm")
+                    wait(lambda:read("ui-file-status")=="opened\n",name+" native reopen")
+                    def replacement():
+                        ids=read(name+"/native-tabs").split()
+                        return len(ids)==2 and ids[0]==ids[1] and ids[0].isdigit() and " ".join(ids)!=original_tabs
+                    wait(replacement,name+" replacement native identity")
+                    require(ask("probe")[0]=="redo" and ask("state")[-2]=="0" and status()[1][name][0]==peer and target.read_bytes()==payload,name+" reopened content and bytes")
+                    print("MOSAIC_M13C_SCOPED_DESIGN_COPY_PICKER_PASS" if design else "MOSAIC_M13C_SCOPED_PDF_PICKER_PASS",flush=True)
                 click("ui_close_workspace");wait(lambda:read("ui-close-status")=="documents\n",name+" saved but open workspace refusal")
                 click("ui_close_document");wait(lambda:read("ui-document-close-status")=="closed\n",name+" saved native close")
                 wait(lambda:read(name+"/native-tabs").strip()=="-",name+" authoritative empty native tabs")
@@ -417,6 +451,16 @@ def main():
             result=ask("m1_save");require(result[0]=="m1_saved" and result[-2]=="0","catalog persist and flush")
             require(ask("m1_open")[0]=="m1_opened","native catalog reopen verifies saved develop settings")
             catalog=base/"lightcraft/catalog"
+            require(ask("probe")[0]=="redo","Light native develop settings before UI")
+            light_peer=status()[1]["lightcraft"][0]
+            click("ui_file_save");click("ui_file_cancel")
+            require(read("ui-file-status")=="cancelled\n","Light catalog cancellation")
+            click("ui_file_save");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="flushed\n","Light native catalog flush")
+            click("ui_file_open");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="opened\n","Light native same-catalog reopen")
+            require(ask("probe")[0]=="redo" and ask("state")[-2]=="0" and status()[1]["lightcraft"][0]==light_peer,"Light persisted native exposure and peer")
+            print("MOSAIC_M13C_SCOPED_LIGHT_CATALOG_PASS",flush=True)
             click("ui_close_workspace");wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","native catalog flush and close")
             require(read("lightcraft/exit")=="clean\n","catalog clean peer exit")
             require((catalog/"catalog.snap").is_file() and (catalog/"catalog.snap").stat().st_size>0,"catalog closing snapshot")

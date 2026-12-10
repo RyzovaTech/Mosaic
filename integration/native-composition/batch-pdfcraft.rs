@@ -32,11 +32,13 @@ impl NativeEditor for Editor{
     }
     fn dirty(&self)->bool{self.0.views.iter().any(|v|self.0.session.get(v.id).is_none_or(|d|d.dirty))}
     fn close_saved_document(&mut self,dir:&Path)->bool{
-        let saved=dir.join("selected.pdf");
-        if !confirmed_fixture_file(&saved)||self.0.views.len()!=1{return false;}
+        if self.0.views.len()!=1{return false;}
         let Some((i,id))=self.0.active_ids()else{return false;};
         let Some(doc)=self.0.session.get(id)else{return false;};
-        if doc.dirty||doc.path.as_deref()!=saved.to_str(){return false;}
+        let Some(active)=doc.path.as_deref().map(PathBuf::from)else{return false;};
+        let Some(name)=active.file_name().and_then(|n|n.to_str())else{return false;};
+        let Ok(saved)=file_admission::preview_native_path(Workspace::Pdf,dir,name)else{return false;};
+        if doc.dirty||active!=saved||!confirmed_fixture_file(&saved){return false;}
         self.0.close_tab(i);self.0.views.is_empty()
     }
     fn verify_fixture(&mut self,c:&Context,dir:&Path){
@@ -52,6 +54,40 @@ impl NativeEditor for Editor{
         self.0.open_bytes(c,"pdf.pdf",Some(path.to_str().unwrap().into()),std::fs::read(&path).unwrap()).unwrap();
         let (i,id)=self.0.active_ids().unwrap();assert_eq!(self.0.session.get(id).unwrap().info.pages[0].rotation,90);
         self.0.close_tab(i);
+    }
+    fn gesture(&mut self)->&'static str{
+        match self.0.active_ids().and_then(|(_,id)|self.0.session.get(id)){
+            Some(doc) if doc.info.pages.first().is_some_and(|p|p.rotation==90)=>"redo",_=>"other",
+        }
+    }
+    fn preview_file(&mut self,c:&Context,op:FileOperation,path:&Path)->Result<(),FileFault>{
+        if self.0.views.len()!=1{return Err(FileFault::Unsupported);}
+        let (i,id)=self.0.active_ids().ok_or(FileFault::Native)?;
+        let name=path.to_str().ok_or(FileFault::InvalidPath)?.to_owned();
+        match op{
+            FileOperation::SaveNew=>{
+                match path.symlink_metadata(){Ok(_)=>return Err(FileFault::AlreadyExists),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(_)=>return Err(FileFault::InvalidPath)}
+                let bytes=self.0.session.save_bytes(id).map_err(|_|FileFault::Native)?;
+                self.0.session.check_save(id,&bytes).map_err(|_|FileFault::Native)?;
+                publish_fixture_bytes(Workspace::Pdf,path,bytes.as_slice()).map_err(|e|if e.kind()==std::io::ErrorKind::AlreadyExists{FileFault::AlreadyExists}else{FileFault::Native})?;
+                self.0.session.mark_saved(id,bytes,Some(name.clone())).map_err(|_|FileFault::Native)?;
+                if self.0.session.get(id).is_none_or(|d|d.dirty||d.path.as_deref()!=Some(name.as_str())){return Err(FileFault::NotClean);}
+                Ok(())
+            },
+            FileOperation::ReopenSaved=>{
+                if self.0.session.get(id).is_none_or(|d|d.dirty){return Err(FileFault::Dirty);}
+                use std::io::Read;
+                let mut bytes=Vec::new();
+                std::fs::File::open(path).map_err(|_|FileFault::Native)?.take(128*1024*1024+1).read_to_end(&mut bytes).map_err(|_|FileFault::Native)?;
+                if bytes.len()>128*1024*1024{return Err(FileFault::Native);}
+                self.0.open_bytes(c,path.file_name().and_then(|n|n.to_str()).ok_or(FileFault::InvalidPath)?,Some(name.clone()),bytes).map_err(|_|FileFault::Native)?;
+                let (_,new)=self.0.active_ids().ok_or(FileFault::Native)?;
+                if self.0.views.len()!=2||id==new||self.0.session.get(new).is_none_or(|d|d.dirty||d.path.as_deref()!=Some(name.as_str())){return Err(FileFault::NotClean);}
+                self.0.close_tab(i);
+                if self.0.views.len()!=1{return Err(FileFault::Native);}
+                Ok(())
+            },
+        }
     }
     fn m1_edit(&mut self){
         let (_,id)=self.0.active_ids().unwrap();self.0.session.apply(id,Edit::RotatePages{pages:vec![0],degrees:90}).unwrap();
