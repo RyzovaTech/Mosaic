@@ -13,7 +13,7 @@ use eframe::egui;
 use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest};
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use mosaic_core::native_ui::{parse_native_tabs,FocusOwner,focus_owner};
-use mosaic_core::{document_service::FileOperation,file_admission::preview_native_path};
+use mosaic_core::{document_service::FileOperation,file_admission::{preview_native_path,import_preview_photo}};
 use mosaic_core::{live_linking::{Coordinator,Ticket,Completion,Fault as LinkFault},universal_project::{UniversalProject,NodeId,LinkId,LinkMode,Representation}};
 use mosaic_core::resources::{Activity,activity,host_poll_ms,parse_rss_kib};
 use mosaic_core::output_center::{History,Readiness,package_readiness,native_frame_readiness,publish_package_png,publish_saved_png};
@@ -108,7 +108,7 @@ struct Host{
     project_mode:ProjectMode,project_message:String,
     link:Option<LinkFixture>,navigator:Option<Navigator>,
     about:Option<u8>,reduce_motion:bool,reveal_started:Option<Instant>,close_message:String,
-    file_picker:Option<FileOperation>,file_name:String,
+    file_picker:Option<FileOperation>,file_name:String,import_picker:bool,
     input_frame:u64,split:Option<Split>,low_resource:bool,resource_sample:Option<Instant>,resource_text:String,tabs_cache:Option<(Workspace,String,Option<usize>)>,output_open:bool,history:History,output_message:String,output_count:u64,restore_count:u64,
     shelf:Shelf,shelf_open:bool,shelf_query:String,shelf_filter:ShelfFilter,shelf_selected:Option<NodeId>,palette:bool,shelf_focus:bool,
 }
@@ -139,11 +139,11 @@ impl Host{
             assert!(restore_active.is_some());
         }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),import_picker:false,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
-        self.file_picker=None;self.about=None;
+        self.file_picker=None;self.import_picker=false;self.about=None;
         if self.split.is_some_and(|s|!s.contains(w)){self.split=None;}
         if self.peers.iter().any(|p|p.w==w){self.chrome.open(w).unwrap();self.focus_needed=true;return;}
         // One attempt per workspace, not the previous global two-peer limit.
@@ -231,7 +231,7 @@ impl Host{
         for (i,message) in lost.into_iter().rev(){self.lose(i,message);}
     }
     fn set_page(&mut self,page:Page){
-        self.file_picker=None;self.about=None;
+        self.file_picker=None;self.import_picker=false;self.about=None;
         if self.split.is_some_and(|s|!matches!(page,Page::Editor(w) if s.contains(w))){self.split=None;}
         self.chrome.focus(page).unwrap();self.chooser=false;self.navigator=None;self.shelf_open=false;self.output_open=false;self.focus_needed=true;
     }
@@ -283,7 +283,7 @@ impl Host{
         }
     }
     fn sync_surfaces(&mut self){
-        let active=self.active();let navigator_open=self.navigator.is_some()||self.shelf_open||self.output_open||self.file_picker.is_some();
+        let active=self.active();let navigator_open=self.navigator.is_some()||self.shelf_open||self.output_open||self.file_picker.is_some()||self.import_picker;
         let split=self.split.and_then(|s|s.partition(self.region.w,self.region.h).map(|p|(s,self.region_part(p.first),self.region_part(p.second))));
         if self.split.is_some()&&split.is_none(){self.split=None;self.focus_needed=true;}
         let mut focused=None;let mut native_focus=None;
@@ -571,6 +571,21 @@ impl Host{
         }
         self.pending=Some(pending);
     }
+    fn ui_import_photo(&mut self){
+        if !self.dir.join("qa-preview").is_file()||self.pending.is_some()||self.active()!=Some(Workspace::Photo)
+            ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
+        let Some(p)=self.peers.iter().find(|p|p.w==Workspace::Photo&&p.ready)else{return;};
+        if self.surfaces.accepts_input(p.id.unwrap()).is_err(){return;}
+        let result=import_preview_photo(&self.dir.join("qa-photo-inbox"),&p.dir,&self.file_name,128*1024*1024);
+        let label=match result{
+            Ok(_)=>"imported",
+            Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>"exists",
+            Err(_)=>"refused",
+        };
+        self.close_message=format!("Private Photo import: {label}. No document was opened or replaced.");
+        publish_observation(&self.dir,"ui-import-status",&format!("{label}\n"));
+        self.focus_needed=true;
+    }
     fn ui_native_file(&mut self,op:FileOperation){
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()
             ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
@@ -633,7 +648,7 @@ impl eframe::App for Host{
         self.poll_pending();
         self.poll_attach();
         self.restore_step();self.observe_split_focus();
-        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;let mut file_confirm=None;
+        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;let mut file_confirm=None;let mut import_confirm=false;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
             ui.horizontal_wrapped(|ui|{
                 let mark=branding::logo(ui,20.,self.active().map_or(Mark::Full,Mark::Active));
@@ -734,9 +749,9 @@ impl eframe::App for Host{
                     let ready=self.peers.iter().any(|p|Some(p.w)==w&&p.ready);
                     let idle=self.pending.is_none()&&!self.chooser&&self.navigator.is_none()&&!self.shelf_open&&!self.output_open&&self.split.is_none();
                     let close_label=match w{Some(Workspace::Film|Workspace::Effects)=>"Close saved project and workspace",Some(Workspace::Light)=>"Flush catalog and close workspace",_=>"Close empty workspace"};
-                    let r=ui.add_enabled(w.is_some()&&ready&&idle&&self.file_picker.is_none(),egui::Button::new(close_label));record(&mut layout,"ui_close_workspace",&r,ppp);
+                    let r=ui.add_enabled(w.is_some()&&ready&&idle&&self.file_picker.is_none()&&!self.import_picker,egui::Button::new(close_label));record(&mut layout,"ui_close_workspace",&r,ppp);
                     if r.clicked(){close_workspace=true;}
-                    let r=ui.add_enabled(supported&&ready&&idle&&self.file_picker.is_none(),egui::Button::new("Close saved native document"));record(&mut layout,"ui_close_document",&r,ppp);
+                    let r=ui.add_enabled(supported&&ready&&idle&&self.file_picker.is_none()&&!self.import_picker,egui::Button::new("Close saved native document"));record(&mut layout,"ui_close_document",&r,ppp);
                     if r.clicked(){close_document=true;}
                     let r=ui.add_enabled(self.peers.is_empty()&&self.pending.is_none(),egui::Button::new("Exit preview"));record(&mut layout,"ui_exit_preview",&r,ppp);
                     if r.clicked(){exit_preview=true;}
@@ -747,11 +762,34 @@ impl eframe::App for Host{
                     ui.horizontal_wrapped(|ui|{
                         let save_label=match w{Workspace::Design=>"Save self-contained Design copy…".into(),Workspace::Light=>"Flush current catalog…".into(),_=>format!("Save new {} file…",w.name())};
                         let r=ui.button(save_label);record(&mut layout,"ui_file_save",&r,ppp);
-                        if r.clicked(){self.file_picker=Some(FileOperation::SaveNew);self.file_name=match w{Workspace::Photo=>"live-save.pcraft",Workspace::Film=>"live-save.fcproj",Workspace::Vector=>"live-save.vectorcraft",Workspace::Effects=>"live-save.ecproj",Workspace::Design=>"live-copy.designcraft",Workspace::Pdf=>"live-save.pdf",Workspace::Light=>"catalog"}.into();self.focus_needed=true;}
+                        if r.clicked(){self.import_picker=false;self.file_picker=Some(FileOperation::SaveNew);self.file_name=match w{Workspace::Photo=>"live-save.pcraft",Workspace::Film=>"live-save.fcproj",Workspace::Vector=>"live-save.vectorcraft",Workspace::Effects=>"live-save.ecproj",Workspace::Design=>"live-copy.designcraft",Workspace::Pdf=>"live-save.pdf",Workspace::Light=>"catalog"}.into();self.focus_needed=true;}
                         let open_label=if w==Workspace::Light{"Reopen current catalog…".into()}else{format!("Reopen {} file…",w.name())};
                         let r=ui.button(open_label);record(&mut layout,"ui_file_open",&r,ppp);
-                        if r.clicked(){self.file_picker=Some(FileOperation::ReopenSaved);self.file_name=if w==Workspace::Light{"catalog".into()}else{String::new()};self.focus_needed=true;}
+                        if r.clicked(){self.import_picker=false;self.file_picker=Some(FileOperation::ReopenSaved);self.file_name=if w==Workspace::Light{"catalog".into()}else{String::new()};self.focus_needed=true;}
+                        if w==Workspace::Photo&&self.dir.join("qa-photo-inbox").is_dir(){
+                            let r=ui.button("Import private Photo copy…");record(&mut layout,"ui_import_photo",&r,ppp);
+                            if r.clicked(){self.file_picker=None;self.import_picker=true;self.file_name.clear();self.focus_needed=true;}
+                        }
                     });
+                    if self.import_picker{
+                        ui.label("Synthetic inbox only — copy without opening or replacing the current document");
+                        let inbox=self.dir.join("qa-photo-inbox");
+                        let mut names:Vec<String>=fs::read_dir(&inbox).into_iter().flatten().take(64)
+                            .filter_map(Result::ok).filter(|e|e.file_type().is_ok_and(|ft|ft.is_file()))
+                            .filter_map(|e|e.file_name().into_string().ok())
+                            .filter(|name|preview_native_path(Workspace::Photo,&inbox,name).is_ok()).collect();
+                        names.sort();
+                        ui.horizontal_wrapped(|ui|{for name in names{
+                            let r=ui.selectable_label(self.file_name==name,&name);record(&mut layout,&format!("ui_import_choice_{name}"),&r,ppp);
+                            if r.clicked(){self.file_name=name;}
+                        }});
+                        ui.horizontal(|ui|{
+                            let r=ui.add_enabled(!self.file_name.is_empty(),egui::Button::new("Confirm import copy"));record(&mut layout,"ui_import_confirm",&r,ppp);
+                            if r.clicked(){self.import_picker=false;import_confirm=true;self.focus_needed=true;}
+                            let r=ui.button("Cancel");record(&mut layout,"ui_import_cancel",&r,ppp);
+                            if r.clicked(){self.import_picker=false;self.file_name.clear();self.focus_needed=true;publish_observation(&self.dir,"ui-import-status","cancelled\n");}
+                        });
+                    }
                     if let Some(op)=self.file_picker{
                         ui.label("Private synthetic QA folder — no external user files");
                         if w==Workspace::Light{ui.label("Current private catalog only. Native journal and lock retained.");}
@@ -778,7 +816,7 @@ impl eframe::App for Host{
                             if r.clicked(){self.file_picker=None;self.file_name.clear();self.focus_needed=true;publish_observation(&self.dir,"ui-file-status","cancelled\n");}
                         });
                     }
-                }else{self.file_picker=None;}
+                }else{self.file_picker=None;self.import_picker=false;}
             }
             // Original document tabs stay in the original editor. A compact
             // count is derived from its live session, not from fixture commands.
@@ -811,6 +849,7 @@ impl eframe::App for Host{
             }
         }
         if let Some(op)=file_confirm{self.sync_surfaces();self.ui_native_file(op);}
+        if import_confirm{self.sync_surfaces();self.ui_import_photo();}
         if close_workspace{self.ui_close(false);}
         if close_document{self.ui_close(true);}
         if exit_preview&&self.peers.is_empty()&&self.pending.is_none(){

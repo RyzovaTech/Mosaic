@@ -274,6 +274,25 @@ def main():
             require(ask("probe")[0]=="redo" and picker_saved.read_bytes()==picker_bytes,"native reopened pixels and saved bytes")
             require(status()[1]["photocraft"][0]==xid,"picker retains actual native workspace")
             print("MOSAIC_M13C_SCOPED_PHOTO_PICKER_PASS",flush=True)
+            # Source is outside the editor directory, but inside the trusted
+            # synthetic session. The host copies only after visible selection.
+            inbox=base/"qa-photo-inbox";inbox.mkdir(mode=0o700)
+            source=inbox/"imported.pcraft";source.write_bytes(picker_bytes)
+            target=base/"photocraft/imported.pcraft"
+            original_tabs=read("photocraft/native-tabs").strip()
+            click("ui_import_photo");click("ui_import_choice_imported.pcraft");click("ui_import_cancel")
+            require(read("ui-import-status")=="cancelled\n" and not target.exists(),"import cancellation has no side effect")
+            click("ui_import_photo");click("ui_import_choice_imported.pcraft");click("ui_import_confirm")
+            wait(lambda:read("ui-import-status")=="imported\n","explicit Photo import copy")
+            require(target.read_bytes()==picker_bytes and source.read_bytes()==picker_bytes,"source and imported bytes match")
+            require(read("photocraft/native-tabs").strip()==original_tabs and ask("probe")[0]=="redo","import did not open or replace document")
+            click("ui_import_photo");click("ui_import_choice_imported.pcraft");click("ui_import_confirm")
+            wait(lambda:read("ui-import-status")=="exists\n","import collision refused")
+            require(target.read_bytes()==picker_bytes and source.read_bytes()==picker_bytes,"collision preserves both copies")
+            click("ui_file_open");click("ui_file_choice_imported.pcraft");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="opened\n","separate explicit native open of imported copy")
+            require(ask("probe")[0]=="redo" and ask("state")[-2]=="0" and status()[1]["photocraft"][0]==xid,"imported native pixels and same peer")
+            print("MOSAIC_M13C_PRIVATE_PHOTO_IMPORT_PASS",flush=True)
             click("ui_close_workspace");wait(lambda:read("ui-close-status")=="documents\n","clean open document refusal")
             require(status()[1]["photocraft"][0]==xid,"clean open session retained")
             # Actual Mosaic preview UI action; the peer executes the original
@@ -294,7 +313,7 @@ def main():
             # CI-only admission for the existing native edit/save proofs.
             # Closing below is always through the visible installed UI.
             (base/"qa-lifecycle-fixture").write_text("synthetic native edit/save acceptance only\n")
-            retained=[(saved,saved_bytes)]
+            retained=[(saved,saved_bytes),(source,picker_bytes),(target,picker_bytes)]
             for name,filename in (("vectorcraft","selected.vectorcraft"),("designcraft","selected.designcraft"),("pdfcraft","selected.pdf")):
                 open_editor(name)
                 peer=status()[1][name][0]

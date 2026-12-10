@@ -35,6 +35,28 @@ pub fn preview_native_path(workspace:Workspace,dir:&Path,name:&str)->io::Result<
     }
     Ok(dir.join(name))
 }
+/// A deliberately narrow import grant for the internal installed preview.
+/// Only a Photo file selected from the host-owned synthetic inbox may be
+/// copied. Nothing is decoded here; the user must separately choose Reopen.
+/// The directory trust boundary is not an OS sandbox.
+pub fn import_preview_photo(inbox:&Path,peer:&Path,name:&str,max_bytes:u64)->io::Result<PathBuf>{
+    for dir in [inbox,peer]{
+        if !dir.is_absolute()||!fs::symlink_metadata(dir)?.is_dir()||dir.canonicalize()?!=dir{
+            return Err(invalid("real canonical private directory required"));
+        }
+    }
+    if inbox==peer||inbox.parent()!=peer.parent(){return Err(invalid("separate sibling private directories required"));}
+    let source=preview_photo_path(inbox,name)?;
+    preview_photo_path(peer,name)?;
+    let metadata=fs::symlink_metadata(&source)?;
+    if !metadata.is_file()||metadata.len()==0||metadata.len()>max_bytes{return Err(invalid("bounded regular nonempty source required"));}
+    #[cfg(unix)]{
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink()!=1{return Err(invalid("linked source refused"));}
+    }
+    let selection=SelectedFile::from_picker(Workspace::Photo,PickPurpose::OpenNative,source)?;
+    import_selected(selection,peer,name,max_bytes)
+}
 fn invalid(s:&str)->io::Error{io::Error::new(io::ErrorKind::InvalidInput,s)}
 fn portable_name(name:&str)->bool{
     if name.is_empty()||name.len()>100||name=="."||name==".."||name.ends_with('.')||name.ends_with(' '){return false;}
@@ -121,6 +143,32 @@ mod tests{
         }
         assert!(preview_native_path(Workspace::Light,&dir,"other-catalog").is_err());
         assert!(preview_native_path(Workspace::Design,&dir,"file.pdf").is_err());
+    }
+    #[test]fn private_photo_import_grant_is_copy_only_and_confined(){
+        let root=std::env::temp_dir().join(format!("mosaic-preview-import-{}",std::process::id()));
+        fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();
+        let inbox=root.join("inbox");let peer=root.join("peer");
+        fs::create_dir(&inbox).unwrap();fs::create_dir(&peer).unwrap();
+        let source=inbox.join("art.pcraft");fs::write(&source,b"native bytes").unwrap();
+        let dest=import_preview_photo(&inbox,&peer,"art.pcraft",100).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(),b"native bytes");assert_eq!(fs::read(&source).unwrap(),b"native bytes");
+        assert!(import_preview_photo(&inbox,&peer,"art.pcraft",100).is_err());
+        assert!(import_preview_photo(&inbox,&peer,"../art.pcraft",100).is_err());
+        assert!(import_preview_photo(&inbox,&inbox,"art.pcraft",100).is_err());
+        fs::write(inbox.join("empty.pcraft"),b"").unwrap();
+        assert!(import_preview_photo(&inbox,&peer,"empty.pcraft",100).is_err());
+        fs::write(inbox.join("large.pcraft"),b"too large").unwrap();
+        assert!(import_preview_photo(&inbox,&peer,"large.pcraft",2).is_err());
+        #[cfg(unix)]{
+            std::os::unix::fs::symlink(&source,inbox.join("alias.pcraft")).unwrap();
+            assert!(import_preview_photo(&inbox,&peer,"alias.pcraft",100).is_err());
+            fs::hard_link(&source,inbox.join("linked.pcraft")).unwrap();
+            assert!(import_preview_photo(&inbox,&peer,"linked.pcraft",100).is_err());
+            std::os::unix::fs::symlink(&peer,root.join("alias-peer")).unwrap();
+            assert!(import_preview_photo(&inbox,&root.join("alias-peer"),"art.pcraft",100).is_err());
+        }
+        assert_eq!(fs::read_dir(&peer).unwrap().count(),1);
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]fn selected_file_is_copied_without_overwrite_or_source_mutation(){
         let root=std::env::temp_dir().join(format!("mosaic-file-import-{}",std::process::id()));

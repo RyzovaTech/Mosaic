@@ -163,6 +163,7 @@ python3 "$scratch/qa-install/launch.py" check --package "$scratch/qa-install" --
 timeout 360s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-session" --qa-package "$scratch/qa-install" --qa-commit "$commit" 2>&1 | tee "$scratch/qa-install.log"
 grep -Fx MOSAIC_M13_INSTALLED_NATIVE_CLOSE_GATE_PASS "$scratch/qa-install.log"
 grep -Fx MOSAIC_M13C_SCOPED_PHOTO_PICKER_PASS "$scratch/qa-install.log"
+grep -Fx MOSAIC_M13C_PRIVATE_PHOTO_IMPORT_PASS "$scratch/qa-install.log"
 grep -Fx MOSAIC_M13C_SCOPED_FILM_PICKER_PASS "$scratch/qa-install.log"
 grep -Fx MOSAIC_M13C_SCOPED_VECTOR_PICKER_PASS "$scratch/qa-install.log"
 grep -Fx MOSAIC_M13C_SCOPED_EFFECTS_PICKER_PASS "$scratch/qa-install.log"
