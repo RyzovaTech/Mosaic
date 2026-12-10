@@ -69,3 +69,11 @@ Extends the existing installed filename UI to Film with workspace-specific .fcpr
 ## M13C.3 — scoped Vector document picker (candidate)
 
 Adds .vectorcraft to the shared private picker. Reuses native single-file save job with durable no-clobber publication, refusing companion files before writing. Save verifies original native identity/path/dirty acknowledgment. Reopen decodes in the original session before closing the old clean document and checks new native identity and path. The installed gate checks actual UI cancel, dirty reopen, save, collision, invalid decode, new native tab identity, rendered pixel equivalence and saved bytes through close/exit. Existing M1/M2 Vector rollback/companion-file publication logic and prior gates remain. No OS-wide picker or arbitrary external user-file safety claim. Design, PDF, Effects and catalog picker remain separate tasks. Fresh CI required.
+
+## M13C.4 — scoped Effects project picker (candidate)
+
+The shared private preview picker now admits .ecproj files for Effects. Its original native save adapter performs durable no-clobber publication; native path and clean state must acknowledge success. Reopen validates through the original decoder before project replacement. The existing close-time job guard is shared with picker admission and rechecked inside each adapter operation, refusing listed active render, tracking, mask, warp, camera, roto, offload and task work. The installed gate checks cancellation, dirty refusal, real UI save, collision, invalid decode, native composition layer equivalence, same peer and unchanged bytes through clean shutdown. Earlier M1/M2 publication and invalid-open assertions remain intact. No unrestricted user files, OS file dialog, full job qualification or public release. Fresh CI required.
+
+## Founder licensing decision — deferred until M13 completion
+
+After M13, perform an ownership and contribution-rights audit and migrate eligible Mosaic-owned code to MPL-2.0 in M14. Preserve existing upstream licenses, notices and previously granted Apache-2.0 rights. No license file, header, package metadata or upstream source is relicensed in this M13 change. Public distribution remains subject to legal and branding clearance.

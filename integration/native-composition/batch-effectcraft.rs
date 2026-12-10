@@ -16,15 +16,22 @@ impl NativeEditor for Editor{
     fn logic(&mut self,c:&Context,f:&mut Frame){self.0.logic(c,f);}
     fn draw(&mut self,u:&mut Ui,f:&mut Frame){self.0.ui(u,f);}
     fn dirty(&self)->bool{self.0.session.is_dirty()}
+    fn preview_file_ready(&self)->bool{
+        let s=&self.0.session;
+        s.render_job.is_none()&&s.track_job.is_none()&&s.mask_job.is_none()
+            &&s.warp_job.is_none()&&s.camera_job.is_none()&&s.roto_job.is_none()
+            &&s.warp_pending.is_empty()&&s.camera_pending.is_empty()&&s.roto_pending.is_empty()
+            &&s.offloaded.is_empty()&&s.tasks.is_empty()
+    }
     fn close_saved_container(&mut self,dir:&Path)->bool{
-        let s=&mut self.0.session;let path=dir.join("selected.ecproj");
+        if !self.preview_file_ready(){return false;}
+        let s=&mut self.0.session;
+        let Some(active)=s.path.as_deref().map(PathBuf::from)else{return false;};
+        let Some(name)=active.file_name().and_then(|n|n.to_str())else{return false;};
+        let Ok(path)=file_admission::preview_native_path(Workspace::Effects,dir,name)else{return false;};
         // The original Effects close command does not guard dirty state.
         // Recheck the authoritative native state before invoking it.
-        if s.is_dirty()||s.path.as_deref()!=path.to_str()||!confirmed_fixture_file(&path)
-            ||s.render_job.is_some()||s.track_job.is_some()||s.mask_job.is_some()
-            ||s.warp_job.is_some()||s.camera_job.is_some()||s.roto_job.is_some()
-            ||!s.warp_pending.is_empty()||!s.camera_pending.is_empty()||!s.roto_pending.is_empty()
-            ||!s.offloaded.is_empty()||!s.tasks.is_empty(){return false;}
+        if s.is_dirty()||active!=path||!confirmed_fixture_file(&path){return false;}
         s.execute("file.closeProject",json!({})).is_ok()&&s.path.is_none()&&!s.is_dirty()
     }
     fn verify_fixture(&mut self,_:&Context,dir:&Path){
@@ -35,6 +42,13 @@ impl NativeEditor for Editor{
         s.execute("file.closeProject",json!({})).unwrap();
         s.execute("file.open",json!({"path":path})).unwrap();assert!(!s.is_dirty());
         s.execute("file.closeProject",json!({})).unwrap();
+    }
+    fn live_file(&mut self,op:FileOperation,path:&Path)->Result<(),FileFault>{document_service::execute(self,op,path)}
+    fn gesture(&mut self)->&'static str{
+        let Some(expected)=self.1.as_ref()else{return "unsupported";};
+        match self.0.session.execute("comp.info",json!({})){
+            Ok(info) if &info["layers"]==expected=>"redo",_=>"other",
+        }
     }
     fn m1_edit(&mut self){
         let s=&mut self.0.session;s.execute("layer.newSolid",json!({"name":"Mosaic M1 native solid"})).unwrap();
@@ -63,6 +77,27 @@ impl NativeEditor for Editor{
     }
     fn m1_close(&mut self){self.0.session.execute("file.closeProject",json!({})).unwrap();}
     fn shutdown(&mut self){self.0.on_exit();}
+}
+
+impl LiveNativeDocument for Editor{
+    fn dirty(&self)->bool{NativeEditor::dirty(self)}
+    fn save_new(&mut self,path:&Path)->Result<(),FileFault>{
+        if !self.preview_file_ready(){return Err(FileFault::Unsupported);}
+        let s=&mut self.0.session;
+        save_native(s,path).map_err(|_|FileFault::Native)?;
+        if s.is_dirty()||s.path.as_deref()!=path.to_str(){return Err(FileFault::NotClean);}
+        Ok(())
+    }
+    fn reopen_saved(&mut self,path:&Path)->Result<(),FileFault>{
+        if !self.preview_file_ready(){return Err(FileFault::Unsupported);}
+        let s=&mut self.0.session;
+        if s.is_dirty(){return Err(FileFault::Dirty);}
+        // The original decoder validates the candidate before replacing the
+        // current project. Never close the original first.
+        s.execute("file.open",json!({"path":path})).map_err(|_|FileFault::Native)?;
+        if s.is_dirty()||s.path.as_deref()!=path.to_str(){return Err(FileFault::NotClean);}
+        Ok(())
+    }
 }
 
 struct FixtureEffectsWriter{original:std::sync::Arc<dyn effectcraft_engine::Services>,target:PathBuf}
