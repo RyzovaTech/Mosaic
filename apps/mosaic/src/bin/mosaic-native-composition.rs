@@ -13,7 +13,7 @@ use eframe::egui;
 use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest};
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use mosaic_core::native_ui::{parse_native_tabs,FocusOwner,focus_owner};
-use mosaic_core::{document_service::FileOperation,file_admission::{preview_native_path,import_preview_photo}};
+use mosaic_core::{document_service::FileOperation,file_admission::{preview_native_path,import_preview_photo,preview_photo_dialog_name}};
 use mosaic_core::{live_linking::{Coordinator,Ticket,Completion,Fault as LinkFault},universal_project::{UniversalProject,NodeId,LinkId,LinkMode,Representation}};
 use mosaic_core::resources::{Activity,activity,host_poll_ms,parse_rss_kib};
 use mosaic_core::output_center::{History,Readiness,package_readiness,native_frame_readiness,publish_package_png,publish_saved_png};
@@ -108,7 +108,7 @@ struct Host{
     project_mode:ProjectMode,project_message:String,
     link:Option<LinkFixture>,navigator:Option<Navigator>,
     about:Option<u8>,reduce_motion:bool,reveal_started:Option<Instant>,close_message:String,
-    file_picker:Option<FileOperation>,file_name:String,import_picker:bool,
+    file_picker:Option<FileOperation>,file_name:String,import_picker:bool,os_dialog:Option<Child>,
     input_frame:u64,split:Option<Split>,low_resource:bool,resource_sample:Option<Instant>,resource_text:String,tabs_cache:Option<(Workspace,String,Option<usize>)>,output_open:bool,history:History,output_message:String,output_count:u64,restore_count:u64,
     shelf:Shelf,shelf_open:bool,shelf_query:String,shelf_filter:ShelfFilter,shelf_selected:Option<NodeId>,palette:bool,shelf_focus:bool,
 }
@@ -139,7 +139,7 @@ impl Host{
             assert!(restore_active.is_some());
         }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),import_picker:false,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),import_picker:false,os_dialog:None,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -571,6 +571,55 @@ impl Host{
         }
         self.pending=Some(pending);
     }
+    fn start_os_photo_dialog(&mut self){
+        if self.os_dialog.is_some()||!self.dir.join("qa-preview").is_file()||self.pending.is_some()
+            ||self.active()!=Some(Workspace::Photo)||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
+        let inbox=self.dir.join("qa-photo-inbox");
+        if !fs::symlink_metadata(&inbox).is_ok_and(|m|m.is_dir())||inbox.canonicalize().ok().as_ref()!=Some(&inbox){
+            publish_observation(&self.dir,"ui-os-dialog-status","refused\n");return;
+        }
+        self.file_picker=None;self.import_picker=true;self.file_name.clear();self.focus_needed=true;
+        self.sync_surfaces();
+        // Fixed executable and arguments; no shell or IPC-supplied command.
+        // Timeout bounds the helper lifetime; this is Linux/X11 private QA.
+        match Command::new("/usr/bin/timeout").arg("90s").arg("/usr/bin/zenity")
+            .args(["--file-selection","--title=Mosaic private Photo import","--file-filter=PhotoCraft | *.pcraft"])
+            .arg(format!("--filename={}/",inbox.display()))
+            .env("GDK_BACKEND","x11").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn(){
+            Ok(child)=>{self.os_dialog=Some(child);publish_observation(&self.dir,"ui-os-dialog-status","selecting\n");},
+            Err(_)=>{self.import_picker=false;self.focus_needed=true;self.close_message="System file dialog unavailable.".into();publish_observation(&self.dir,"ui-os-dialog-status","unavailable\n");self.sync_surfaces();}
+        }
+    }
+    fn poll_os_photo_dialog(&mut self)->bool{
+        let Some(child)=self.os_dialog.as_mut()else{return false;};
+        match child.try_wait(){
+            Ok(None)=>return true,
+            Err(_)=>{let _=child.kill();let _=child.wait();},
+            Ok(Some(_))=>{},
+        }
+        let output=self.os_dialog.take().unwrap().wait_with_output();
+        self.import_picker=false;self.focus_needed=true;
+        self.poll_losses();self.sync_surfaces();
+        let label=match output{
+            Ok(out) if out.status.success()&&out.stdout.len()<=4096=>{
+                let name=std::str::from_utf8(&out.stdout).ok().and_then(|v|v.strip_suffix('\n'))
+                    .and_then(|v|preview_photo_dialog_name(&self.dir.join("qa-photo-inbox"),Path::new(v)).ok());
+                if let Some(name)=name{
+                    self.file_name=name;
+                    publish_observation(&self.dir,"ui-import-status","pending\n");
+                    self.ui_import_photo();
+                    if self.active()==Some(Workspace::Photo)&&self.peers.iter().any(|p|p.w==Workspace::Photo&&p.ready){
+                        "selection-processed"
+                    }else{"refused"}
+                }else{"refused"}
+            },
+            Ok(out) if out.status.code()==Some(1)=>"cancelled",
+            _=>"failed",
+        };
+        if label!="selection-processed"{self.close_message=format!("System Photo dialog: {label}. No file was imported.");}
+        publish_observation(&self.dir,"ui-os-dialog-status",&format!("{label}\n"));
+        false
+    }
     fn ui_import_photo(&mut self){
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()||self.active()!=Some(Workspace::Photo)
             ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
@@ -643,12 +692,14 @@ fn record(layout:&mut String,key:&str,r:&egui::Response,ppp:f32){
 impl eframe::App for Host{
     fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){
         if self.quitting{return;}
+        // Do not process host commands or accept underlying UI actions while the native dialog owns input.
+        if self.poll_os_photo_dialog(){ctx.request_repaint_after(Duration::from_millis(50));return;}
         if ctx.input(|i|i.viewport().close_requested()){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);}
         self.poll_losses();
         self.poll_pending();
         self.poll_attach();
         self.restore_step();self.observe_split_focus();
-        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;let mut file_confirm=None;let mut import_confirm=false;
+        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;let mut file_confirm=None;let mut import_confirm=false;let mut os_dialog_open=false;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
             ui.horizontal_wrapped(|ui|{
                 let mark=branding::logo(ui,20.,self.active().map_or(Mark::Full,Mark::Active));
@@ -769,6 +820,8 @@ impl eframe::App for Host{
                         if w==Workspace::Photo&&self.dir.join("qa-photo-inbox").is_dir(){
                             let r=ui.button("Import private Photo copy…");record(&mut layout,"ui_import_photo",&r,ppp);
                             if r.clicked(){self.file_picker=None;self.import_picker=true;self.file_name.clear();self.focus_needed=true;}
+                            let r=ui.button("System file dialog…");record(&mut layout,"ui_os_photo_dialog",&r,ppp);
+                            if r.clicked(){os_dialog_open=true;}
                         }
                     });
                     if self.import_picker{
@@ -1230,6 +1283,7 @@ impl eframe::App for Host{
             }
         }
         self.link_step();
+        if os_dialog_open{self.start_os_photo_dialog();}
         let urgent=self.pending.is_some()||self.restore_running||self.focus_needed||
             self.peers.iter().any(|p|!p.ready)||self.split.is_some()||self.chooser||
             self.navigator.is_some()||self.shelf_open||self.output_open||

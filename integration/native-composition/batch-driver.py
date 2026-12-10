@@ -293,6 +293,34 @@ def main():
             wait(lambda:read("ui-file-status")=="opened\n","separate explicit native open of imported copy")
             require(ask("probe")[0]=="redo" and ask("state")[-2]=="0" and status()[1]["photocraft"][0]==xid,"imported native pixels and same peer")
             print("MOSAIC_M13C_PRIVATE_PHOTO_IMPORT_PASS",flush=True)
+            # Actual GTK system file chooser, not a scripted picker response.
+            # Xvfb has no window manager: explicitly focus the visible dialog
+            # using X11, then send real keyboard input.
+            os_source=inbox/"system-selected.pcraft";os_source.write_bytes(picker_bytes)
+            os_target=base/"photocraft/system-selected.pcraft"
+            def os_dialog():
+                click("ui_os_photo_dialog")
+                wait(lambda:read("ui-os-dialog-status")=="selecting\n","system picker process admitted")
+                def visible():
+                    r=subprocess.run(["xdotool","search","--onlyvisible","--name","^Mosaic private Photo import$"],capture_output=True,text=True,timeout=5)
+                    ids=r.stdout.split()
+                    return ids[0] if r.returncode==0 and len(ids)==1 else None
+                wid=wait(visible,"actual GTK chooser window")
+                subprocess.run(["xdotool","windowfocus","--sync",wid],check=True,timeout=5)
+                return wid
+            os_dialog()
+            subprocess.run(["xdotool","key","Escape"],check=True,timeout=5)
+            wait(lambda:read("ui-os-dialog-status")=="cancelled\n","actual OS dialog cancel")
+            require(not os_target.exists(),"system cancel does not import")
+            wait(lambda:d.get_input_focus().focus.id==xid,"native focus restored after OS cancel")
+            os_dialog()
+            subprocess.run(["xdotool","key","ctrl+l"],check=True,timeout=5)
+            subprocess.run(["xdotool","type","--clearmodifiers",str(os_source)],check=True,timeout=10)
+            subprocess.run(["xdotool","key","Return"],check=True,timeout=5)
+            wait(lambda:read("ui-os-dialog-status")=="selection-processed\n","actual OS dialog selection")
+            require(read("ui-import-status")=="imported\n" and os_target.read_bytes()==picker_bytes and os_source.read_bytes()==picker_bytes,"OS selected native copy and source integrity")
+            require(ask("probe")[0]=="redo" and status()[1]["photocraft"][0]==xid,"system picker leaves original editor unchanged")
+            print("MOSAIC_M13C_OS_PHOTO_DIALOG_PASS",flush=True)
             click("ui_close_workspace");wait(lambda:read("ui-close-status")=="documents\n","clean open document refusal")
             require(status()[1]["photocraft"][0]==xid,"clean open session retained")
             # Actual Mosaic preview UI action; the peer executes the original
@@ -313,7 +341,7 @@ def main():
             # CI-only admission for the existing native edit/save proofs.
             # Closing below is always through the visible installed UI.
             (base/"qa-lifecycle-fixture").write_text("synthetic native edit/save acceptance only\n")
-            retained=[(saved,saved_bytes),(source,picker_bytes),(target,picker_bytes)]
+            retained=[(saved,saved_bytes),(source,picker_bytes),(target,picker_bytes),(os_source,picker_bytes),(os_target,picker_bytes)]
             for name,filename in (("vectorcraft","selected.vectorcraft"),("designcraft","selected.designcraft"),("pdfcraft","selected.pdf")):
                 open_editor(name)
                 peer=status()[1][name][0]
