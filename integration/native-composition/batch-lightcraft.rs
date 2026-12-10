@@ -32,6 +32,21 @@ impl NativeEditor for Editor{
         s.open_library(&path,false).unwrap();assert!(s.unsaved().is_none());
         s.close_library().unwrap();
     }
+    fn preview_file_ready(&self)->bool{self.0.session.library.as_ref().is_some_and(|lib|lib.on_disk)}
+    fn gesture(&mut self)->&'static str{
+        if self.0.session.catalog.photos().any(|p|Some(p.id.0)==self.1&&p.develop.light.exposure==1.25){"redo"}else{"other"}
+    }
+    fn preview_file(&mut self,_:&Context,op:FileOperation,path:&Path)->Result<(),FileFault>{
+        let s=&mut self.0.session;
+        if !std::fs::symlink_metadata(path).is_ok_and(|m|m.is_dir())||!s.library.as_ref().is_some_and(|lib|lib.on_disk&&lib.dir==path)
+            ||!lightcraft_engine::library::is_library(path){return Err(FileFault::InvalidPath);}
+        match op{
+            FileOperation::SaveNew=>{s.persist().map_err(|_|FileFault::Native)?;s.flush_log().map_err(|_|FileFault::Native)?;},
+            FileOperation::ReopenSaved=>{if s.unsaved().is_some(){return Err(FileFault::Dirty);}s.open_library(path,false).map_err(|_|FileFault::Native)?;},
+        }
+        if s.unsaved().is_some(){return Err(FileFault::NotClean);}
+        Ok(())
+    }
     fn m1_edit(&mut self){
         let s=&mut self.0.session;let id=s.active().expect("nonempty procedural catalog");
         let mut settings=(*s.develop_of(id).unwrap()).clone();let before=settings.light.exposure;

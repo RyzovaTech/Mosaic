@@ -25,7 +25,10 @@ pub fn preview_photo_path(dir:&Path,name:&str)->io::Result<PathBuf>{
     preview_native_path(Workspace::Photo,dir,name)
 }
 pub fn preview_native_path(workspace:Workspace,dir:&Path,name:&str)->io::Result<PathBuf>{
-    let suffix=match workspace{Workspace::Photo=>".pcraft",Workspace::Film=>".fcproj",Workspace::Vector=>".vectorcraft",Workspace::Effects=>".ecproj",_=>return Err(invalid("unsupported preview file workspace"))};
+    if workspace==Workspace::Light{
+        return if dir.is_absolute()&&name=="catalog"{Ok(dir.join(name))}else{Err(invalid("only current private catalog admitted"))};
+    }
+    let suffix=match workspace{Workspace::Photo=>".pcraft",Workspace::Film=>".fcproj",Workspace::Vector=>".vectorcraft",Workspace::Effects=>".ecproj",Workspace::Design=>".designcraft",Workspace::Pdf=>".pdf",Workspace::Light=>unreachable!()};
     let stem=name.strip_suffix(suffix).ok_or_else(||invalid("workspace native extension required"))?;
     if !dir.is_absolute()||stem.is_empty()||name.len()>80||!stem.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_'))||!portable_name(name){
         return Err(invalid("single portable native filename required"));
@@ -108,6 +111,16 @@ mod tests{
             assert!(preview_native_path(Workspace::Effects,&dir,name).is_err(),"{name:?}");
         }
         assert!(preview_native_path(Workspace::Film,&dir,"x.ecproj").is_err());
+    }
+    #[test]fn remaining_preview_types_and_catalog_are_confined(){
+        let dir=std::env::temp_dir().join("mosaic-remaining-picker");
+        for (w,name) in [(Workspace::Design,"copy.designcraft"),(Workspace::Pdf,"file.pdf"),(Workspace::Light,"catalog")]{
+            assert_eq!(preview_native_path(w,&dir,name).unwrap(),dir.join(name));
+            assert!(preview_native_path(w,&dir,&format!("../{name}")).is_err());
+            assert!(preview_native_path(w,&dir,"wrong.fcproj").is_err());
+        }
+        assert!(preview_native_path(Workspace::Light,&dir,"other-catalog").is_err());
+        assert!(preview_native_path(Workspace::Design,&dir,"file.pdf").is_err());
     }
     #[test]fn selected_file_is_copied_without_overwrite_or_source_mutation(){
         let root=std::env::temp_dir().join(format!("mosaic-file-import-{}",std::process::id()));

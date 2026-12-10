@@ -497,9 +497,9 @@ impl Host{
                 let fields:Vec<_>=reply.split_whitespace().collect();
                 assert_eq!(fields.len(),7,"native reply shape");
                 if fields[0].parse::<u64>().unwrap()==pending.peer_seq{
-                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","m1_edit"=>"m1_edited","m1_save"=>"m1_saved","m1_open"|"m1_finish"=>fields[1],"ui_close"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"));fields[1]},"ui_close_document"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_doc_closed"));fields[1]},"ui_save_native"|"ui_reopen_native"=>{assert!(matches!(fields[1],"ui_file_saved"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"));fields[1]},"probe"=>fields[1],"link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>{assert!(matches!(fields[1],"link_applied"|"link_refused"));fields[1]},"link_reopen"=>"link_reopened",_=>unreachable!()};
+                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","m1_edit"=>"m1_edited","m1_save"=>"m1_saved","m1_open"|"m1_finish"=>fields[1],"ui_close"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"));fields[1]},"ui_close_document"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_doc_closed"));fields[1]},"ui_save_native"|"ui_reopen_native"=>{assert!(matches!(fields[1],"ui_file_saved"|"ui_file_copied"|"ui_file_flushed"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"));fields[1]},"probe"=>fields[1],"link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>{assert!(matches!(fields[1],"link_applied"|"link_refused"));fields[1]},"link_reopen"=>"link_reopened",_=>unreachable!()};
                     assert_eq!(fields[1],expected);
-                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"m1_edited"|"m1_saved"|"m1_opened"|"m1_closed"|"m1_dirty"|"m1_order"|"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"|"ui_doc_closed"|"ui_file_saved"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"|"link_edited"|"link_published"|"link_applied"|"link_refused"|"link_reopened"));
+                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"m1_edited"|"m1_saved"|"m1_opened"|"m1_closed"|"m1_dirty"|"m1_order"|"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"|"ui_doc_closed"|"ui_file_saved"|"ui_file_copied"|"ui_file_flushed"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"|"link_edited"|"link_published"|"link_applied"|"link_refused"|"link_reopened"));
                     for field in &fields[2..]{let _:u64=field.parse().unwrap();}
                     pending.reply=Some(fields[1..].join(" "));
                 }
@@ -556,7 +556,7 @@ impl Host{
                     },
                     "ui_save_native"|"ui_reopen_native"=>{
                         let label=match reply.split_whitespace().next().unwrap_or(""){
-                            "ui_file_saved"=>"saved","ui_file_opened"=>"opened","ui_file_dirty"=>"dirty","ui_file_exists"=>"exists","ui_file_invalid"=>"invalid",_=>"failed",
+                            "ui_file_saved"=>"saved","ui_file_copied"=>"copied","ui_file_flushed"=>"flushed","ui_file_opened"=>"opened","ui_file_dirty"=>"dirty","ui_file_exists"=>"exists","ui_file_invalid"=>"invalid",_=>"failed",
                         };
                         self.close_message=format!("Native {} file operation: {label}.",pending.w.name());
                         self.focus_needed=true;publish_observation(&self.dir,"ui-file-status",&format!("{label}\n"));
@@ -574,7 +574,7 @@ impl Host{
     fn ui_native_file(&mut self,op:FileOperation){
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()
             ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
-        let Some(w)=self.active().filter(|w|matches!(w,Workspace::Photo|Workspace::Film|Workspace::Vector|Workspace::Effects))else{return;};
+        let Some(w)=self.active()else{return;};
         let Some(p)=self.peers.iter_mut().find(|p|p.w==w&&p.ready)else{return;};
         if self.surfaces.accepts_input(p.id.unwrap()).is_err(){return;}
         if preview_native_path(w,&p.dir,&self.file_name).is_err(){
@@ -742,17 +742,20 @@ impl eframe::App for Host{
                     if r.clicked(){exit_preview=true;}
                     if !self.close_message.is_empty(){ui.label(&self.close_message);}
                 });
-                if let Some(w)=self.active().filter(|w|matches!(w,Workspace::Photo|Workspace::Film|Workspace::Vector|Workspace::Effects)&&self.peers.iter().any(|p|p.w==*w&&p.ready)
+                if let Some(w)=self.active().filter(|w|self.peers.iter().any(|p|p.w==*w&&p.ready)
                     &&self.pending.is_none()&&!self.chooser&&self.navigator.is_none()&&!self.shelf_open&&!self.output_open&&self.split.is_none()){
                     ui.horizontal_wrapped(|ui|{
-                        let r=ui.button(format!("Save new {} file…",w.name()));record(&mut layout,"ui_file_save",&r,ppp);
-                        if r.clicked(){self.file_picker=Some(FileOperation::SaveNew);self.file_name=match w{Workspace::Photo=>"live-save.pcraft",Workspace::Film=>"live-save.fcproj",Workspace::Vector=>"live-save.vectorcraft",Workspace::Effects=>"live-save.ecproj",_=>unreachable!()}.into();self.focus_needed=true;}
-                        let r=ui.button(format!("Reopen {} file…",w.name()));record(&mut layout,"ui_file_open",&r,ppp);
-                        if r.clicked(){self.file_picker=Some(FileOperation::ReopenSaved);self.file_name.clear();self.focus_needed=true;}
+                        let save_label=match w{Workspace::Design=>"Save self-contained Design copy…".into(),Workspace::Light=>"Flush current catalog…".into(),_=>format!("Save new {} file…",w.name())};
+                        let r=ui.button(save_label);record(&mut layout,"ui_file_save",&r,ppp);
+                        if r.clicked(){self.file_picker=Some(FileOperation::SaveNew);self.file_name=match w{Workspace::Photo=>"live-save.pcraft",Workspace::Film=>"live-save.fcproj",Workspace::Vector=>"live-save.vectorcraft",Workspace::Effects=>"live-save.ecproj",Workspace::Design=>"live-copy.designcraft",Workspace::Pdf=>"live-save.pdf",Workspace::Light=>"catalog"}.into();self.focus_needed=true;}
+                        let open_label=if w==Workspace::Light{"Reopen current catalog…".into()}else{format!("Reopen {} file…",w.name())};
+                        let r=ui.button(open_label);record(&mut layout,"ui_file_open",&r,ppp);
+                        if r.clicked(){self.file_picker=Some(FileOperation::ReopenSaved);self.file_name=if w==Workspace::Light{"catalog".into()}else{String::new()};self.focus_needed=true;}
                     });
                     if let Some(op)=self.file_picker{
                         ui.label("Private synthetic QA folder — no external user files");
-                        if op==FileOperation::SaveNew{
+                        if w==Workspace::Light{ui.label("Current private catalog only. Native journal and lock retained.");}
+                        else if op==FileOperation::SaveNew{
                             ui.horizontal(|ui|{
                                 ui.label("New filename");
                                 ui.add(egui::TextEdit::singleline(&mut self.file_name).char_limit(80));
