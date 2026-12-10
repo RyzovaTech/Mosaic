@@ -22,9 +22,13 @@ impl SelectedFile{
 }
 /// Private preview filename boundary, not an OS picker or unrestricted path grant.
 pub fn preview_photo_path(dir:&Path,name:&str)->io::Result<PathBuf>{
-    let stem=name.strip_suffix(".pcraft").ok_or_else(||invalid("Photo native extension required"))?;
+    preview_native_path(Workspace::Photo,dir,name)
+}
+pub fn preview_native_path(workspace:Workspace,dir:&Path,name:&str)->io::Result<PathBuf>{
+    let suffix=match workspace{Workspace::Photo=>".pcraft",Workspace::Film=>".fcproj",_=>return Err(invalid("unsupported preview file workspace"))};
+    let stem=name.strip_suffix(suffix).ok_or_else(||invalid("workspace native extension required"))?;
     if !dir.is_absolute()||stem.is_empty()||name.len()>80||!stem.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_'))||!portable_name(name){
-        return Err(invalid("single portable Photo filename required"));
+        return Err(invalid("single portable native filename required"));
     }
     Ok(dir.join(name))
 }
@@ -79,6 +83,15 @@ mod tests{
             assert!(preview_photo_path(&dir,name).is_err(),"{name:?}");
         }
         assert!(preview_photo_path(Path::new("relative"),"x.pcraft").is_err());
+    }
+    #[test]fn preview_picker_keeps_engine_file_types_separate(){
+        let dir=std::env::temp_dir().join("mosaic-film-picker");
+        assert_eq!(preview_native_path(Workspace::Film,&dir,"live-save.fcproj").unwrap(),dir.join("live-save.fcproj"));
+        for name in ["live-save.pcraft","../escape.fcproj","/tmp/x.fcproj","CON.fcproj","x.fcproj.tmp",".fcproj"]{
+            assert!(preview_native_path(Workspace::Film,&dir,name).is_err(),"{name:?}");
+        }
+        assert!(preview_native_path(Workspace::Photo,&dir,"live-save.fcproj").is_err());
+        assert!(preview_native_path(Workspace::Light,&dir,"catalog.fcproj").is_err());
     }
     #[test]fn selected_file_is_copied_without_overwrite_or_source_mutation(){
         let root=std::env::temp_dir().join(format!("mosaic-file-import-{}",std::process::id()));
