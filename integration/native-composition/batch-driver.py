@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the real Rust Mosaic shell on an isolated Xvfb display."""
 import argparse,os,pathlib,signal,subprocess,time
-from menu_locator import snapshot_words
+from menu_locator import snapshot_words,snapshot_dialog_words
 from Xlib import X,XK,display
 from Xlib.ext import xtest
 
@@ -293,6 +293,84 @@ def main():
             wait(lambda:read("ui-file-status")=="opened\n","separate explicit native open of imported copy")
             require(ask("probe")[0]=="redo" and ask("state")[-2]=="0" and status()[1]["photocraft"][0]==xid,"imported native pixels and same peer")
             print("MOSAIC_M13C_PRIVATE_PHOTO_IMPORT_PASS",flush=True)
+            # Actual GTK system file chooser, not a scripted picker response.
+            # Xvfb has no window manager: explicitly focus the visible dialog
+            # using X11, then send real keyboard input.
+            os_source=inbox/"proof.pcraft";os_source.write_bytes(picker_bytes)
+            os_target=base/"photocraft/proof.pcraft"
+            def os_dialog():
+                click("ui_os_photo_dialog")
+                wait(lambda:read("ui-os-dialog-status")=="selecting\n","system picker process admitted")
+                def visible():
+                    r=subprocess.run(["xdotool","search","--onlyvisible","--name","^Mosaic private Photo import$"],capture_output=True,text=True,timeout=5)
+                    ids=r.stdout.split()
+                    return ids[0] if r.returncode==0 and len(ids)==1 else None
+                wid=wait(visible,"actual GTK chooser window")
+                subprocess.run(["xdotool","windowfocus","--sync",wid],check=True,timeout=5)
+                return wid
+            os_dialog()
+            subprocess.run(["xdotool","key","Escape"],check=True,timeout=5)
+            wait(lambda:read("ui-os-dialog-status")=="cancelled\n","actual OS dialog cancel")
+            require(not os_target.exists(),"system cancel does not import")
+            wait(lambda:d.get_input_focus().focus.id==xid,"native focus restored after OS cancel")
+            wid=os_dialog()
+            window=d.create_resource_object("window",int(wid))
+            def chooser_focused():
+                try:
+                    return window.get_attributes().map_state==X.IsViewable and d.get_input_focus().focus.id==int(wid)
+                except Exception:
+                    return False
+            wait(chooser_focused,"mapped focused GTK dialog")
+            def chooser_words():
+                require(chooser_focused(),"GTK chooser must own focus during visual selection")
+                g=window.get_geometry();pos=root.translate_coords(window,0,0)
+                require(pos.x>=0 and pos.y>=0 and pos.x+g.width<=d.screen().width_in_pixels
+                        and pos.y+g.height<=d.screen().height_in_pixels,"GTK chooser within private display")
+                return snapshot_dialog_words(pos.x,pos.y,g.width,g.height)
+            def visible_row():
+                words=chooser_words()
+                points={(x,y) for label,x,y in words if label=="proof.pcraft"}
+                return next(iter(points)) if len(points)==1 else None
+            def hit_dialog(x,y):
+                require(chooser_focused(),"GTK dialog focus before physical click")
+                xtest.fake_input(d,X.MotionNotify,x=x,y=y);d.sync()
+                hit=root.query_pointer()
+                require(hit.child!=X.NONE and hit.child.id==int(wid),"physical pointer over real GTK chooser")
+            def dialog_selected():
+                result=read("ui-os-dialog-status").strip()
+                if result and result!="selecting":
+                    require(result=="selection-processed","system picker outcome: "+result)
+                    return True
+                return False
+            try:
+                # Select the actual visible native file row rather than
+                # guessing GTK's location-entry or keyboard focus semantics.
+                x,y=wait(visible_row,"rendered GTK proof.pcraft file row",seconds=30)
+                require(visible_row()==(x,y),"stable visible native file row")
+                hit_dialog(x,y)
+                subprocess.run(["xdotool","click","--repeat","2","--delay","120","1"],check=True,timeout=5)
+                # A GTK implementation may select the file on double click
+                # without accepting. Only then click its actual Open button.
+                until=time.monotonic()+2
+                while time.monotonic()<until and read("ui-os-dialog-status")=="selecting\n" and chooser_focused():
+                    time.sleep(.1)
+                if read("ui-os-dialog-status")=="selecting\n" and chooser_focused():
+                    words=chooser_words()
+                    points={(bx,by) for label,bx,by in words if label in ("open","select")}
+                    require(len(points)==1,"unambiguous visible GTK Open/Select button")
+                    bx,by=next(iter(points))
+                    hit_dialog(bx,by);pointer_click(bx,by)
+                wait(dialog_selected,"actual OS dialog selection")
+            except Exception:
+                print("OS dialog status:",repr(read("ui-os-dialog-status")),"import:",repr(read("ui-import-status")),"focus:",d.get_input_focus().focus,flush=True)
+                if chooser_focused():
+                    try:print("Rendered synthetic GTK labels:",chooser_words(),flush=True)
+                    except Exception as capture_error:print("GTK diagnostic capture failed:",capture_error,flush=True)
+                raise
+            require(read("ui-import-status")=="imported\n" and os_target.read_bytes()==picker_bytes and os_source.read_bytes()==picker_bytes,"OS selected native copy and source integrity")
+            require(ask("probe")[0]=="redo" and status()[1]["photocraft"][0]==xid,"system picker leaves original editor unchanged")
+            require("MOSAIC_GTK_FOLDER_MATCH 1" in read("host.log"),"GTK helper confirmed native inbox folder")
+            print("MOSAIC_M13C_OS_PHOTO_DIALOG_PASS",flush=True)
             click("ui_close_workspace");wait(lambda:read("ui-close-status")=="documents\n","clean open document refusal")
             require(status()[1]["photocraft"][0]==xid,"clean open session retained")
             # Actual Mosaic preview UI action; the peer executes the original
@@ -313,7 +391,7 @@ def main():
             # CI-only admission for the existing native edit/save proofs.
             # Closing below is always through the visible installed UI.
             (base/"qa-lifecycle-fixture").write_text("synthetic native edit/save acceptance only\n")
-            retained=[(saved,saved_bytes),(source,picker_bytes),(target,picker_bytes)]
+            retained=[(saved,saved_bytes),(source,picker_bytes),(target,picker_bytes),(os_source,picker_bytes),(os_target,picker_bytes)]
             for name,filename in (("vectorcraft","selected.vectorcraft"),("designcraft","selected.designcraft"),("pdfcraft","selected.pdf")):
                 open_editor(name)
                 peer=status()[1][name][0]

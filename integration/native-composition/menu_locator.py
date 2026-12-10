@@ -13,7 +13,15 @@ import time
 def snapshot_words(x,y,w,h,psm):
     if not (0<w<=650 and 0<h<=250 and x>=0 and y>=0):
         raise ValueError("invalid private menu crop")
-    scale=4
+    return _snapshot_words(x,y,w,h,psm,4)
+
+def snapshot_dialog_words(x,y,w,h):
+    """Bounded capture of the actual private synthetic GTK chooser."""
+    if not (0<w<=1200 and 0<h<=900 and x>=0 and y>=0):
+        raise ValueError("invalid private dialog crop")
+    return _snapshot_words(x,y,w,h,11,2)
+
+def _snapshot_words(x,y,w,h,psm,scale):
     # These processes share a small CI runner with the original editors.
     # Limit OpenMP/ImageMagick threads to prevent CPU oversubscription.
     env=dict(os.environ,OMP_THREAD_LIMIT="1",OMP_NUM_THREADS="1",

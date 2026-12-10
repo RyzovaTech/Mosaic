@@ -2,7 +2,7 @@
 import subprocess
 import unittest
 from unittest.mock import patch
-from menu_locator import snapshot_words
+from menu_locator import snapshot_words,snapshot_dialog_words
 
 class LocatorTests(unittest.TestCase):
     def test_coordinate_and_resource_bounds(self):
@@ -15,6 +15,14 @@ class LocatorTests(unittest.TestCase):
                 self.assertEqual(call.kwargs["env"]["OMP_THREAD_LIMIT"],"1")
                 self.assertTrue(call.kwargs["check"])
                 self.assertGreater(call.kwargs["timeout"],8)
+    def test_dialog_coordinates_and_bounds(self):
+        image=subprocess.CompletedProcess([],0,stdout=b"\x89PNG\r\n\x1a\nfixture")
+        tsv=subprocess.CompletedProcess([],0,stdout=b"left\ttop\twidth\theight\tconf\ttext\n40\t80\t24\t16\t99\tproof.pcraft\n")
+        with patch("menu_locator.subprocess.run",side_effect=[image,tsv]) as run:
+            self.assertEqual(snapshot_dialog_words(100,200,850,550),[("proof.pcraft",126,244)])
+            self.assertEqual(run.call_count,2)
+            self.assertIn("200%",run.call_args_list[0].args[0])
+        with self.assertRaises(ValueError):snapshot_dialog_words(0,0,1201,550)
     def test_timeout_is_never_absence(self):
         with patch("menu_locator.subprocess.run",side_effect=subprocess.TimeoutExpired("import",20)):
             with self.assertRaises(subprocess.TimeoutExpired):

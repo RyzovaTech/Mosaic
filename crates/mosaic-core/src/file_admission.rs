@@ -57,6 +57,15 @@ pub fn import_preview_photo(inbox:&Path,peer:&Path,name:&str,max_bytes:u64)->io:
     let selection=SelectedFile::from_picker(Workspace::Photo,PickPurpose::OpenNative,source)?;
     import_selected(selection,peer,name,max_bytes)
 }
+/// A native dialog result is not a filesystem grant. Require the exact
+/// absolute path of a single file inside the existing synthetic inbox.
+pub fn preview_photo_dialog_name(inbox:&Path,selected:&Path)->io::Result<String>{
+    let name=selected.file_name().and_then(|v|v.to_str()).ok_or_else(||invalid("invalid selected filename"))?;
+    if preview_photo_path(inbox,name)?!=selected||!selected.is_absolute()||selected.parent()!=Some(inbox){
+        return Err(invalid("dialog selection outside private inbox"));
+    }
+    Ok(name.to_owned())
+}
 fn invalid(s:&str)->io::Error{io::Error::new(io::ErrorKind::InvalidInput,s)}
 fn portable_name(name:&str)->bool{
     if name.is_empty()||name.len()>100||name=="."||name==".."||name.ends_with('.')||name.ends_with(' '){return false;}
@@ -143,6 +152,13 @@ mod tests{
         }
         assert!(preview_native_path(Workspace::Light,&dir,"other-catalog").is_err());
         assert!(preview_native_path(Workspace::Design,&dir,"file.pdf").is_err());
+    }
+    #[test]fn os_dialog_selection_cannot_expand_private_grant(){
+        let inbox=std::env::temp_dir().join("mosaic-dialog-inbox");
+        assert_eq!(preview_photo_dialog_name(&inbox,&inbox.join("photo.pcraft")).unwrap(),"photo.pcraft");
+        for p in [inbox.join("nested/photo.pcraft"),inbox.join("../photo.pcraft"),inbox.join("x.pdf"),PathBuf::from("photo.pcraft"),inbox.with_file_name("photo.pcraft")]{
+            assert!(preview_photo_dialog_name(&inbox,&p).is_err(),"{p:?}");
+        }
     }
     #[test]fn private_photo_import_grant_is_copy_only_and_confined(){
         let root=std::env::temp_dir().join(format!("mosaic-preview-import-{}",std::process::id()));
