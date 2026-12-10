@@ -67,6 +67,9 @@ trait NativeEditor: Sized {
     fn native_tabs(&self)->Option<NativeTabs>{None}
     fn close_saved_document(&mut self,_:&Path)->bool{false}
     fn close_saved_container(&mut self,_:&Path)->bool{false}
+    fn preview_file_ready(&self)->bool{
+        self.native_tabs().is_some_and(|t|t.ids.len()==1&&t.active.is_some())
+    }
     fn edit(&mut self){panic!("not a staged edit fixture");}
     fn assert_edited(&mut self){panic!("not a staged edit fixture");}
     fn gesture(&mut self)->&'static str{"unsupported"}
@@ -194,8 +197,8 @@ impl Peer {
                     }else{"ui_unknown"}
                 }else{"ui_unknown"}
             },
-            "ui_save_photo"|"ui_reopen_photo"=>{
-                assert!(self.dir.parent().unwrap().join("qa-preview").is_file()&&Editor::WORKSPACE==Workspace::Photo,"private Photo picker only");
+            "ui_save_native"|"ui_reopen_native"=>{
+                assert!(self.dir.parent().unwrap().join("qa-preview").is_file()&&matches!(Editor::WORKSPACE,Workspace::Photo|Workspace::Film),"private supported native picker only");
                 let selection=self.dir.join("ui-file-selection");
                 let path=(||{
                     let m=std::fs::symlink_metadata(&selection).ok()?;
@@ -203,11 +206,11 @@ impl Peer {
                     let record=std::fs::read_to_string(&selection).ok()?;
                     let (ticket,name)=record.trim_end().split_once(' ')?;
                     if ticket.parse::<u64>().ok()?!=seq{return None;}
-                    file_admission::preview_photo_path(&self.dir,name).ok()
+                    file_admission::preview_native_path(Editor::WORKSPACE,&self.dir,name).ok()
                 })();
-                let operation=if op=="ui_save_photo"{FileOperation::SaveNew}else{FileOperation::ReopenSaved};
+                let operation=if op=="ui_save_native"{FileOperation::SaveNew}else{FileOperation::ReopenSaved};
                 if operation==FileOperation::ReopenSaved&&NativeEditor::dirty(&self.editor){"ui_file_dirty"}
-                else if !self.editor.native_tabs().is_some_and(|t|t.ids.len()==1&&t.active.is_some()){"ui_file_invalid"}
+                else if !self.editor.preview_file_ready(){"ui_file_invalid"}
                 else if let Some(path)=path{
                     if operation==FileOperation::ReopenSaved&&!confirmed_fixture_file(&path){"ui_file_invalid"}
                     else{match self.editor.live_file(operation,&path){

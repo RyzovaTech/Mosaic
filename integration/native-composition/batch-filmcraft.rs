@@ -26,11 +26,18 @@ impl NativeEditor for Editor{
     fn logic(&mut self,c:&Context,f:&mut Frame){self.0.logic(c,f);}
     fn draw(&mut self,u:&mut Ui,f:&mut Frame){self.0.ui(u,f);}
     fn dirty(&self)->bool{self.0.session.is_dirty()}
+    fn preview_file_ready(&self)->bool{
+        let s=&self.0.session;
+        s.jobs.is_empty()&&s.media_jobs.is_empty()&&s.mask_jobs.is_empty()&&s.scene_jobs.is_empty()&&s.stepped.is_empty()
+    }
     fn close_saved_container(&mut self,dir:&Path)->bool{
-        let s=&mut self.0.session;let path=dir.join("selected.fcproj");
+        let s=&mut self.0.session;
+        let Some(active)=s.path.as_deref().map(PathBuf::from)else{return false;};
+        let Some(name)=active.file_name().and_then(|n|n.to_str())else{return false;};
+        let Ok(path)=file_admission::preview_native_path(Workspace::Film,dir,name)else{return false;};
         // Film's close replaces the project with an untitled session. Never
         // use a fabricated tab ID or force-close dirty work.
-        if s.is_dirty()||s.path.as_deref()!=path.to_str()||!confirmed_fixture_file(&path)
+        if s.is_dirty()||active!=path||!confirmed_fixture_file(&path)
             ||!s.jobs.is_empty()||!s.media_jobs.is_empty()||!s.mask_jobs.is_empty()
             ||!s.scene_jobs.is_empty()||!s.stepped.is_empty(){return false;}
         s.execute("file.closeProject",json!({"force":false})).is_ok_and(|v|v["closed"]==true)
