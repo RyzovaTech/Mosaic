@@ -369,6 +369,7 @@ def main():
                 raise
             require(read("ui-import-status")=="imported\n" and os_target.read_bytes()==picker_bytes and os_source.read_bytes()==picker_bytes,"OS selected native copy and source integrity")
             require(ask("probe")[0]=="redo" and status()[1]["photocraft"][0]==xid,"system picker leaves original editor unchanged")
+            require("MOSAIC_GTK_FOLDER_MATCH 1" in read("host.log"),"GTK helper confirmed native inbox folder")
             print("MOSAIC_M13C_OS_PHOTO_DIALOG_PASS",flush=True)
             click("ui_close_workspace");wait(lambda:read("ui-close-status")=="documents\n","clean open document refusal")
             require(status()[1]["photocraft"][0]==xid,"clean open session retained")

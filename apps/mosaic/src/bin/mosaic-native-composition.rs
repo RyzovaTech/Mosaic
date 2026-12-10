@@ -582,10 +582,13 @@ impl Host{
         self.sync_surfaces();
         // Fixed executable and arguments; no shell or IPC-supplied command.
         // Timeout bounds the helper lifetime; this is Linux/X11 private QA.
-        match Command::new("/usr/bin/timeout").arg("--foreground").arg("90s").arg("/usr/bin/zenity")
-            .args(["--file-selection","--title=Mosaic private Photo import","--width=850","--height=550","--file-filter=PhotoCraft | *.pcraft"])
-            .arg(format!("--filename={}/",inbox.display()))
-            .env("GDK_BACKEND","x11").env("LC_ALL","C.UTF-8").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn(){
+        // Explicit GTK3 set_current_folder/set_filter, rather than the
+        // Zenity CLI's version-dependent initial filename interpretation.
+        // The embedded helper has no arbitrary command or auto-accept mode.
+        match Command::new("/usr/bin/timeout").arg("--foreground").arg("90s").arg("/usr/bin/python3")
+            .args(["-I","-c",include_str!("private-photo-dialog.py")]).arg(&inbox).current_dir(&inbox)
+            .env("GDK_BACKEND","x11").env("GTK_USE_PORTAL","0").env("LC_ALL","C.UTF-8")
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn(){
             Ok(child)=>{self.os_dialog=Some(child);publish_observation(&self.dir,"ui-import-status","selecting\n");publish_observation(&self.dir,"ui-os-dialog-status","selecting\n");},
             Err(_)=>{self.import_picker=false;self.focus_needed=true;self.close_message="System file dialog unavailable.".into();publish_observation(&self.dir,"ui-os-dialog-status","unavailable\n");self.sync_surfaces();}
         }
