@@ -308,10 +308,39 @@ def main():
                 click("ui_close_document");wait(lambda:read("ui-document-close-status")=="dirty\n",name+" dirty document refusal")
                 click("ui_close_workspace");wait(lambda:read("ui-close-status")=="dirty\n",name+" dirty workspace refusal")
                 require(status()[1][name][0]==peer and ask("state")[-2]=="1",name+" dirty state retained")
-                result=ask("m1_save")
-                require(result[0]=="m1_saved" and result[-2]=="0",name+" real native save")
-                target=base/name/filename
-                payload=target.read_bytes();require(bool(payload),name+" native saved bytes")
+                if name=="vectorcraft":
+                    bad=base/name/"invalid.vectorcraft";bad.write_bytes(b"invalid synthetic Vector document")
+                    original_tabs=read(name+"/native-tabs").strip()
+                    require(ask("probe")[0]=="redo","Vector native rendered edit")
+                    click("ui_file_save");click("ui_file_cancel")
+                    require(read("ui-file-status")=="cancelled\n" and not (base/name/"live-save.vectorcraft").exists(),"Vector picker cancellation")
+                    click("ui_file_open");click("ui_file_choice_invalid.vectorcraft");click("ui_file_confirm")
+                    wait(lambda:read("ui-file-status")=="dirty\n","Vector dirty reopen refusal")
+                    require(ask("probe")[0]=="redo" and read(name+"/native-tabs").strip()==original_tabs and ask("state")[-2]=="1","Vector dirty document retained")
+                    click("ui_file_save");click("ui_file_confirm")
+                    wait(lambda:read("ui-file-status")=="saved\n","Vector visible native save")
+                    target=base/name/"live-save.vectorcraft"
+                    payload=target.read_bytes();require(bool(payload),"Vector saved bytes")
+                    require(ask("probe")[0]=="redo" and read(name+"/native-tabs").strip()==original_tabs and ask("state")[-2]=="0","Vector save retains original identity and pixels")
+                    click("ui_file_save");click("ui_file_confirm")
+                    wait(lambda:read("ui-file-status")=="exists\n","Vector no-clobber")
+                    require(target.read_bytes()==payload,"Vector collision preserves saved bytes")
+                    click("ui_file_open");click("ui_file_choice_invalid.vectorcraft");click("ui_file_confirm")
+                    wait(lambda:read("ui-file-status")=="failed\n","Vector invalid decode refused")
+                    require(ask("probe")[0]=="redo" and read(name+"/native-tabs").strip()==original_tabs and ask("state")[-2]=="0","Vector invalid decode preserves identity and pixels")
+                    click("ui_file_open");click("ui_file_choice_live-save.vectorcraft");click("ui_file_confirm")
+                    wait(lambda:read("ui-file-status")=="opened\n","Vector visible native reopen")
+                    def reopened_vector():
+                        ids=read(name+"/native-tabs").split()
+                        return len(ids)==2 and ids[0]==ids[1] and ids[0].isdigit() and " ".join(ids)!=original_tabs
+                    wait(reopened_vector,"Vector replacement native identity")
+                    require(ask("probe")[0]=="redo" and ask("state")[-2]=="0" and status()[1][name][0]==peer and target.read_bytes()==payload,"Vector native reopened pixels and bytes")
+                    print("MOSAIC_M13C_SCOPED_VECTOR_PICKER_PASS",flush=True)
+                else:
+                    result=ask("m1_save")
+                    require(result[0]=="m1_saved" and result[-2]=="0",name+" real native save")
+                    target=base/name/filename
+                    payload=target.read_bytes();require(bool(payload),name+" native saved bytes")
                 click("ui_close_workspace");wait(lambda:read("ui-close-status")=="documents\n",name+" saved but open workspace refusal")
                 click("ui_close_document");wait(lambda:read("ui-document-close-status")=="closed\n",name+" saved native close")
                 wait(lambda:read(name+"/native-tabs").strip()=="-",name+" authoritative empty native tabs")

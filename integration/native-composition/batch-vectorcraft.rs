@@ -26,9 +26,10 @@ impl NativeEditor for Editor{
     fn dirty(&self)->bool{self.0.session.documents().iter().any(|d|d.is_dirty())}
     fn close_saved_document(&mut self,dir:&Path)->bool{
         let s=&mut self.0.session;
-        let saved=dir.join("selected.vectorcraft");
-        if !confirmed_fixture_file(&saved)||s.documents().len()!=1||s.documents().iter().any(|d|d.is_dirty()){return false;}
-        if s.doc().ok().and_then(|d|d.path.as_deref())!=saved.to_str(){return false;}
+        let Some(active)=s.doc().ok().and_then(|d|d.path.as_deref()).map(PathBuf::from)else{return false;};
+        let Some(name)=active.file_name().and_then(|n|n.to_str())else{return false;};
+        let Ok(saved)=file_admission::preview_native_path(Workspace::Vector,dir,name)else{return false;};
+        if active!=saved||!confirmed_fixture_file(&saved)||s.documents().len()!=1||s.documents().iter().any(|d|d.is_dirty()){return false;}
         s.execute("file.close",&json!({})).is_ok()&&s.documents().is_empty()
     }
     fn verify_fixture(&mut self,_:&Context,dir:&Path){
@@ -42,6 +43,13 @@ impl NativeEditor for Editor{
         s.execute("document.open",&json!({"path":path})).unwrap();
         assert_eq!(s.execute("document.serialize",&json!({"format":"png","scale":0.25})).unwrap(),before);
         s.execute("file.close",&json!({})).unwrap();
+    }
+    fn live_file(&mut self,op:FileOperation,path:&Path)->Result<(),FileFault>{document_service::execute(self,op,path)}
+    fn gesture(&mut self)->&'static str{
+        let Some(expected)=self.1.as_ref()else{return "unsupported";};
+        match self.0.session.execute("document.serialize",&json!({"format":"png","scale":0.25})){
+            Ok(actual) if &actual==expected=>"redo",_=>"other",
+        }
     }
     fn m1_edit(&mut self){
         let s=&mut self.0.session;
@@ -78,6 +86,35 @@ impl NativeEditor for Editor{
     }
     fn m1_close(&mut self){self.0.session.execute("file.close",&json!({})).unwrap();assert!(self.0.session.documents().is_empty());}
     fn shutdown(&mut self){let _=self.0.close_decision();}
+}
+
+impl LiveNativeDocument for Editor{
+    fn dirty(&self)->bool{NativeEditor::dirty(self)}
+    fn save_new(&mut self,path:&Path)->Result<(),FileFault>{
+        let s=&mut self.0.session;
+        if s.documents().len()!=1{return Err(FileFault::Unsupported);}
+        let uid=s.doc().map_err(|_|FileFault::Native)?.uid;
+        save_native(s,path).map_err(|_|FileFault::Native)?;
+        let doc=s.doc().map_err(|_|FileFault::Native)?;
+        if doc.uid!=uid||doc.path.as_deref()!=path.to_str()||doc.is_dirty(){return Err(FileFault::NotClean);}
+        Ok(())
+    }
+    fn reopen_saved(&mut self,path:&Path)->Result<(),FileFault>{
+        let s=&mut self.0.session;
+        if s.documents().len()!=1{return Err(FileFault::Unsupported);}
+        if s.documents().iter().any(|d|d.is_dirty()){return Err(FileFault::Dirty);}
+        let old=s.active_index().ok_or(FileFault::Native)?;
+        let uid=s.doc().map_err(|_|FileFault::Native)?.uid;
+        // Use the original decoder on the same session. Never close the old
+        // document until the new document has actually been admitted cleanly.
+        s.execute("document.open",&json!({"path":path})).map_err(|_|FileFault::Native)?;
+        if s.documents().len()!=2||s.active_index()==Some(old)
+            ||s.doc().map_or(true,|d|d.uid==uid||d.is_dirty()||d.path.as_deref()!=path.to_str()){
+            return Err(FileFault::NotClean);
+        }
+        if !s.close_document(old)||s.documents().len()!=1{return Err(FileFault::Native);}
+        Ok(())
+    }
 }
 
 fn save_native(s:&mut vectorcraft_engine::Session,path:&Path)->vectorcraft_engine::Result<()>{
