@@ -583,10 +583,10 @@ impl Host{
         // Fixed executable and arguments; no shell or IPC-supplied command.
         // Timeout bounds the helper lifetime; this is Linux/X11 private QA.
         match Command::new("/usr/bin/timeout").arg("--foreground").arg("90s").arg("/usr/bin/zenity")
-            .args(["--file-selection","--title=Mosaic private Photo import","--file-filter=PhotoCraft | *.pcraft"])
+            .args(["--file-selection","--title=Mosaic private Photo import","--width=850","--height=550","--file-filter=PhotoCraft | *.pcraft"])
             .arg(format!("--filename={}/",inbox.display()))
-            .env("GDK_BACKEND","x11").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn(){
-            Ok(child)=>{self.os_dialog=Some(child);publish_observation(&self.dir,"ui-os-dialog-status","selecting\n");},
+            .env("GDK_BACKEND","x11").env("LC_ALL","C.UTF-8").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn(){
+            Ok(child)=>{self.os_dialog=Some(child);publish_observation(&self.dir,"ui-import-status","selecting\n");publish_observation(&self.dir,"ui-os-dialog-status","selecting\n");},
             Err(_)=>{self.import_picker=false;self.focus_needed=true;self.close_message="System file dialog unavailable.".into();publish_observation(&self.dir,"ui-os-dialog-status","unavailable\n");self.sync_surfaces();}
         }
     }
@@ -607,24 +607,24 @@ impl Host{
                 if let Some(name)=name{
                     self.file_name=name;
                     publish_observation(&self.dir,"ui-import-status","pending\n");
-                    self.ui_import_photo();
-                    if self.active()==Some(Workspace::Photo)&&self.peers.iter().any(|p|p.w==Workspace::Photo&&p.ready){
-                        "selection-processed"
-                    }else{"refused"}
+                    match self.ui_import_photo(){
+                        "imported"|"exists"=>"selection-processed",
+                        _=>"refused",
+                    }
                 }else{"refused"}
             },
             Ok(out) if out.status.code()==Some(1)=>"cancelled",
             _=>"failed",
         };
-        if label!="selection-processed"{self.close_message=format!("System Photo dialog: {label}. No file was imported.");}
+        if label!="selection-processed"{self.close_message=format!("System Photo dialog: {label}. No file was imported.");publish_observation(&self.dir,"ui-import-status",&format!("{label}\n"));}
         publish_observation(&self.dir,"ui-os-dialog-status",&format!("{label}\n"));
         false
     }
-    fn ui_import_photo(&mut self){
+    fn ui_import_photo(&mut self)->&'static str{
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()||self.active()!=Some(Workspace::Photo)
-            ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
-        let Some(p)=self.peers.iter().find(|p|p.w==Workspace::Photo&&p.ready)else{return;};
-        if self.surfaces.accepts_input(p.id.unwrap()).is_err(){return;}
+            ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){publish_observation(&self.dir,"ui-import-status","refused\n");return "refused";}
+        let Some(p)=self.peers.iter().find(|p|p.w==Workspace::Photo&&p.ready)else{publish_observation(&self.dir,"ui-import-status","refused\n");return "refused";};
+        if self.surfaces.accepts_input(p.id.unwrap()).is_err(){publish_observation(&self.dir,"ui-import-status","refused\n");return "refused";}
         let result=import_preview_photo(&self.dir.join("qa-photo-inbox"),&p.dir,&self.file_name,128*1024*1024);
         let label=match result{
             Ok(_)=>"imported",
@@ -634,6 +634,7 @@ impl Host{
         self.close_message=format!("Private Photo import: {label}. No document was opened or replaced.");
         publish_observation(&self.dir,"ui-import-status",&format!("{label}\n"));
         self.focus_needed=true;
+        label
     }
     fn ui_native_file(&mut self,op:FileOperation){
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()
