@@ -559,6 +559,39 @@ impl Host{
                             "ui_file_saved"=>"saved","ui_file_copied"=>"copied","ui_file_flushed"=>"flushed","ui_file_opened"=>"opened","ui_file_dirty"=>"dirty","ui_file_exists"=>"exists","ui_file_invalid"=>"invalid",_=>"failed",
                         };
                         self.close_message=format!("Native {} file operation: {label}.",pending.w.name());
+                        // Only a sequence-matched native clean save ACK can
+                        // create a saved checkpoint. Copy independently of the
+                        // original peer; a failed copy must not falsify Save.
+                        if pending.w==Workspace::Photo&&pending.op=="ui_save_native"&&label=="saved"{
+                            let checkpoint=(||->std::io::Result<PathBuf>{
+                                let record=bounded(&p.dir,"ui-file-selection",120).ok_or_else(||std::io::Error::other("missing save selection"))?;
+                                let (ticket,name)=record.trim_end().split_once(' ').ok_or_else(||std::io::Error::other("invalid save selection"))?;
+                                if ticket.parse::<u64>().ok()!=Some(pending.peer_seq){return Err(std::io::Error::other("stale save selection"));}
+                                let folder=self.dir.join(format!("qa-photo-checkpoint-{}-{}",p.attempt.generation,pending.peer_seq));
+                                fs::create_dir(&folder)?;
+                                #[cfg(unix)]{
+                                    use std::os::unix::fs::PermissionsExt;
+                                    fs::set_permissions(&folder,fs::Permissions::from_mode(0o700))?;
+                                }
+                                let result=import_preview_photo(&p.dir,&folder,name,128*1024*1024);
+                                if result.is_err(){let _=fs::remove_dir(&folder);}
+                                let copy=result?;
+                                fs::File::open(&self.dir)?.sync_all()?;
+                                Ok(copy)
+                            })();
+                            match checkpoint{
+                                Ok(copy)=>{
+                                    let relative=copy.strip_prefix(&self.dir).expect("private checkpoint").to_str().expect("portable checkpoint");
+                                    publish_observation(&self.dir,"ui-checkpoint-status",&format!("saved {relative}\n"));
+                                    self.close_message.push_str(" Independent saved checkpoint retained.");
+                                },
+                                Err(err)=>{
+                                    eprintln!("Photo checkpoint not confirmed: {err}");
+                                    publish_observation(&self.dir,"ui-checkpoint-status","failed\n");
+                                    self.close_message.push_str(" Recovery copy not confirmed; original save acknowledged.");
+                                },
+                            }
+                        }
                         self.focus_needed=true;publish_observation(&self.dir,"ui-file-status",&format!("{label}\n"));
                     },
                     "link_publish_1"=>self.link_published(1),

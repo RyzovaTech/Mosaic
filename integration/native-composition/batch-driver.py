@@ -263,6 +263,12 @@ def main():
             wait(lambda:read("ui-file-status")=="saved\n","real UI native save")
             require(ask("state")[-2:]==["0","1"],"saved synthetic document")
             picker_saved=base/"photocraft/live-save.pcraft";picker_bytes=picker_saved.read_bytes()
+            checkpoint_record=wait(lambda:read("ui-checkpoint-status").strip(),"acknowledged Photo checkpoint")
+            require(checkpoint_record.startswith("saved "),"independent checkpoint publication")
+            checkpoint=base/checkpoint_record.split(" ",1)[1]
+            require(checkpoint.parent.parent==base and checkpoint.parent.name.startswith("qa-photo-checkpoint-") and checkpoint.name==picker_saved.name,"checkpoint path confinement")
+            require(checkpoint.read_bytes()==picker_bytes and checkpoint.stat().st_ino!=picker_saved.stat().st_ino,"independent checkpoint bytes")
+            require(checkpoint.parent.stat().st_mode & 0o077==0,"private checkpoint directory")
             click("ui_file_save");click("ui_file_confirm")
             wait(lambda:read("ui-file-status")=="exists\n","picker save collision refused")
             require(picker_saved.read_bytes()==picker_bytes,"picker never overwrites saved bytes")
@@ -391,7 +397,7 @@ def main():
             # CI-only admission for the existing native edit/save proofs.
             # Closing below is always through the visible installed UI.
             (base/"qa-lifecycle-fixture").write_text("synthetic native edit/save acceptance only\n")
-            retained=[(saved,saved_bytes),(source,picker_bytes),(target,picker_bytes),(os_source,picker_bytes),(os_target,picker_bytes)]
+            retained=[(saved,saved_bytes),(source,picker_bytes),(target,picker_bytes),(os_source,picker_bytes),(os_target,picker_bytes),(checkpoint,picker_bytes)]
             for name,filename in (("vectorcraft","selected.vectorcraft"),("designcraft","selected.designcraft"),("pdfcraft","selected.pdf")):
                 open_editor(name)
                 peer=status()[1][name][0]
@@ -563,6 +569,40 @@ def main():
             require((catalog/"catalog.snap").is_file() and (catalog/"catalog.snap").stat().st_size>0,"catalog closing snapshot")
             require(not (catalog/"catalog.lock.owner").exists(),"catalog owner note released at peer exit")
             print("MOSAIC_M13B_INSTALLED_CATALOG_CLOSE_PASS lightcraft",flush=True)
+            # Exercise an actual second Photo peer loss after acknowledged
+            # save. Keep all existing seven-engine close gates above intact.
+            open_editor("photocraft")
+            crashed=base/read("directory-photocraft").strip()
+            require(crashed.name=="photocraft-2","fresh Photo attempt")
+            require(ask("edit")[-2:]==["1","1"],"dirty second Photo native document")
+            click("ui_file_save");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="saved\n","second native save acknowledgment")
+            second_record=read("ui-checkpoint-status").strip()
+            require(second_record.startswith("saved ") and second_record!=checkpoint_record,"new recovery checkpoint")
+            second_checkpoint=base/second_record.split(" ",1)[1]
+            original=crashed/"live-save.pcraft";original_bytes=original.read_bytes()
+            require(second_checkpoint.read_bytes()==original_bytes and second_checkpoint.stat().st_ino!=original.stat().st_ino,"new independent checkpoint")
+            # Actual existing private loss injection; never report this as a clean exit.
+            require(ask("crash")==["lost"],"actual saved Photo peer loss")
+            wait(lambda:layout_position("retry") is not None,"crashed Photo retry UI")
+            require("photocraft" not in status()[1] and not (crashed/"exit").exists(),"no false clean close")
+            require(original.read_bytes()==original_bytes and second_checkpoint.read_bytes()==original_bytes,"crash preserved original and independent recovery copy")
+            # Reopen a fresh peer. Recovery does not automatically overwrite or
+            # open anything: explicit import/reopen UI still governs documents.
+            click("retry")
+            wait(lambda:status()[1].get("photocraft",(0,0,0))[2]==1,"fresh Photo peer after loss",seconds=110)
+            require(read("directory-photocraft")=="photocraft-3","fresh recovery attempt")
+            fresh=base/"photocraft-3"
+            require(not (fresh/"live-save.pcraft").exists(),"retry does not overwrite or silently restore")
+            # Give the new native peer a clean saved document, then close normally.
+            require(ask("edit")[-2:]==["1","1"],"fresh native fixture edit")
+            click("ui_file_save");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="saved\n","fresh peer save")
+            click("ui_close_document");wait(lambda:read("ui-document-close-status")=="closed\n","fresh native close")
+            click("ui_close_workspace");wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","fresh peer clean close")
+            require(read("photocraft-3/exit")=="clean\n","retry peer clean exit")
+            retained.extend([(original,original_bytes),(second_checkpoint,original_bytes)])
+            print("MOSAIC_M13D_ACKNOWLEDGED_PHOTO_CHECKPOINT_LOSS_PASS",flush=True)
             require(status()==("home",{}) and not read("exit") and not read("ui-exit-admitted"),"fresh empty host before terminal click")
             click("ui_exit_preview",terminal=True)
             require(all(path.read_bytes()==payload for path,payload in retained),"all saved native bytes preserved after host exit")
