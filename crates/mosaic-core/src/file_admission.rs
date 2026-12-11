@@ -40,6 +40,11 @@ pub fn preview_native_path(workspace:Workspace,dir:&Path,name:&str)->io::Result<
 /// copied. Nothing is decoded here; the user must separately choose Reopen.
 /// The directory trust boundary is not an OS sandbox.
 pub fn import_preview_photo(inbox:&Path,peer:&Path,name:&str,max_bytes:u64)->io::Result<PathBuf>{
+    import_preview_photo_as(inbox,peer,name,name,max_bytes)
+}
+/// Same trusted sibling-directory boundary with an explicit new leaf name.
+/// Used by recovery to avoid overwriting a fresh native document.
+pub fn import_preview_photo_as(inbox:&Path,peer:&Path,name:&str,destination:&str,max_bytes:u64)->io::Result<PathBuf>{
     for dir in [inbox,peer]{
         if !dir.is_absolute()||!fs::symlink_metadata(dir)?.is_dir()||dir.canonicalize()?!=dir{
             return Err(invalid("real canonical private directory required"));
@@ -47,7 +52,7 @@ pub fn import_preview_photo(inbox:&Path,peer:&Path,name:&str,max_bytes:u64)->io:
     }
     if inbox==peer||inbox.parent()!=peer.parent(){return Err(invalid("separate sibling private directories required"));}
     let source=preview_photo_path(inbox,name)?;
-    preview_photo_path(peer,name)?;
+    preview_photo_path(peer,destination)?;
     let metadata=fs::symlink_metadata(&source)?;
     if !metadata.is_file()||metadata.len()==0||metadata.len()>max_bytes{return Err(invalid("bounded regular nonempty source required"));}
     #[cfg(unix)]{
@@ -55,7 +60,7 @@ pub fn import_preview_photo(inbox:&Path,peer:&Path,name:&str,max_bytes:u64)->io:
         if metadata.nlink()!=1{return Err(invalid("linked source refused"));}
     }
     let selection=SelectedFile::from_picker(Workspace::Photo,PickPurpose::OpenNative,source)?;
-    import_selected(selection,peer,name,max_bytes)
+    import_selected(selection,peer,destination,max_bytes)
 }
 /// A native dialog result is not a filesystem grant. Require the exact
 /// absolute path of a single file inside the existing synthetic inbox.
@@ -184,6 +189,13 @@ mod tests{
             assert!(import_preview_photo(&inbox,&root.join("alias-peer"),"art.pcraft",100).is_err());
         }
         assert_eq!(fs::read_dir(&peer).unwrap().count(),1);
+        #[cfg(unix)]fs::remove_file(inbox.join("linked.pcraft")).unwrap();
+        let recovered=import_preview_photo_as(&inbox,&peer,"art.pcraft","recovered.pcraft",100).unwrap();
+        assert_eq!(fs::read(&recovered).unwrap(),b"native bytes");
+        assert!(import_preview_photo_as(&inbox,&peer,"art.pcraft","recovered.pcraft",100).is_err());
+        assert!(import_preview_photo_as(&inbox,&peer,"art.pcraft","../escape.pcraft",100).is_err());
+        assert!(import_preview_photo_as(&inbox,&peer,"art.pcraft","bad.pdf",100).is_err());
+        assert_eq!(fs::read(&source).unwrap(),b"native bytes");
         fs::remove_dir_all(root).unwrap();
     }
     #[test]fn selected_file_is_copied_without_overwrite_or_source_mutation(){
