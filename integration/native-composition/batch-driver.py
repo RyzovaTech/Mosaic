@@ -94,6 +94,23 @@ def main():
             frame=chrome_frame()
             return frame if frame and frame[0]>settled[0] and abs(frame[1]-x)<=1 and abs(frame[2]-y)<=1 and frame[3:]==(0,0) else None
         hover=wait(moved,"egui pointer movement "+name,seconds=10)
+        chooser_name=name[5:] if name.startswith("open_") else None
+        def chooser_response(frame,phase):
+            rows=read("chooser-input").splitlines()
+            if not rows or rows[0]!=str(frame[0]):return False
+            for row in rows[1:]:
+                fields=row.split()
+                if len(fields)==4 and fields[0]==chooser_name:
+                    return fields[phase]=="1"
+            return False
+        if chooser_name:
+            # Confirm actual widget hit testing, not just a pointer position.
+            # A changing panel can have correct coordinates before its
+            # response is eligible for interaction.
+            def widget_hover():
+                frame=chrome_frame()
+                return frame if frame and frame[0]>=hover[0] and layout_position(name)==pos and chooser_response(frame,1) else None
+            hover=wait(widget_hover,"actual chooser button hover "+name,seconds=10)
         hit=host.query_pointer()
         require(hit.same_screen and hit.child==X.NONE and abs(hit.win_x-x)<=1 and abs(hit.win_y-y)<=1 and layout_position(name)==pos,
                 f"chrome pointer target {name}: child={hit.child} xy={hit.win_x},{hit.win_y} expected={x},{y}")
@@ -102,7 +119,7 @@ def main():
         try:
             def pressed():
                 frame=chrome_frame()
-                return frame if frame and frame[0]>hover[0] and frame[index]==1 and abs(frame[1]-x)<=1 and abs(frame[2]-y)<=1 else None
+                return frame if frame and frame[0]>hover[0] and frame[index]==1 and abs(frame[1]-x)<=1 and abs(frame[2]-y)<=1 and (not chooser_name or chooser_response(frame,2)) else None
             down=wait(pressed,"egui button press "+name,seconds=10)
         finally:
             xtest.fake_input(d,X.ButtonRelease,button);d.sync()
@@ -117,7 +134,13 @@ def main():
         def released():
             frame=chrome_frame()
             return frame if frame and frame[0]>down[0] and frame[index]==0 else None
-        wait(released,"egui button release "+name,seconds=10)
+        release=wait(released,"egui button release "+name,seconds=10)
+        if chooser_name:
+            # An accepted button closes its panel. The click response is
+            # published on the accepting frame; persistent native admission
+            # must still be verified separately by open_editor.
+            require(chooser_response(release,3) or status()[0]==chooser_name,
+                    "chooser release did not admit "+name+": "+repr(read("chooser-input")))
     def topology(active):
         name,peers=status()
         require(name==active,f"unexpected active {name}")

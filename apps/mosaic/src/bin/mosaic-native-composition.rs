@@ -919,18 +919,25 @@ impl eframe::App for Host{
                     if let Some((_,_,Some(count)))=&self.tabs_cache{ui.label(format!("{count} native document(s)"));}
                 }
             }
-            if self.chooser{
+        });
+        // Keep the transient chooser in a distinct panel with its own
+        // persistent widget IDs. Do not append its buttons to the changing
+        // toolbar allocation on the frame that opens the chooser.
+        let mut chooser_input=String::new();
+        if self.chooser{
+            egui::TopBottomPanel::top("mosaic_workspace_chooser").resizable(false).show(ctx,|ui|{
                 ui.horizontal_wrapped(|ui|{
                     for w in Workspace::ALL{
-                        // A stable widget identity survives the chooser's appearance
-                        // and layout changes in the surrounding chrome.
                         let r=ui.push_id(("workspace-chooser",slug(w)),|ui|ui.button(w.name())).inner;
                         record(&mut layout,&format!("open_{}",slug(w)),&r,ppp);
+                        // Observation only: the real egui response remains the
+                        // sole authority for opening an editor.
+                        chooser_input.push_str(&format!("{} {} {} {}\n",slug(w),u8::from(r.hovered()),u8::from(r.is_pointer_button_down_on()),u8::from(r.clicked())));
                         if r.clicked(){open=Some(w);}
                     }
                 });
-            }
-        });
+            });
+        }
         if self.pending.is_none(){
             if let Some(page)=page{self.set_page(page);}
             if let Some(w)=open.take(){
@@ -1285,6 +1292,9 @@ impl eframe::App for Host{
                 u8::from(i.pointer.button_down(egui::PointerButton::Primary)),
                 u8::from(i.pointer.button_down(egui::PointerButton::Secondary)))
         });
+        // Publish response observations before the same frame's pointer
+        // record, so the driver can correlate rather than guess hit testing.
+        publish_observation(&self.dir,"chooser-input",&format!("{}\n{chooser_input}",self.input_frame));
         publish(&self.dir,"chrome-input-frame",&input_record);
         if self.dir.join("link-fixture").is_file(){
             let nav_status=match self.navigator{
