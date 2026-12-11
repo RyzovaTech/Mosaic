@@ -94,6 +94,23 @@ def main():
             frame=chrome_frame()
             return frame if frame and frame[0]>settled[0] and abs(frame[1]-x)<=1 and abs(frame[2]-y)<=1 and frame[3:]==(0,0) else None
         hover=wait(moved,"egui pointer movement "+name,seconds=10)
+        chooser_name=name[5:] if name.startswith("open_") else None
+        def chooser_response(frame,phase):
+            rows=read("chooser-input").splitlines()
+            if not rows or rows[0]!=str(frame[0]):return False
+            for row in rows[1:]:
+                fields=row.split()
+                if len(fields)==4 and fields[0]==chooser_name:
+                    return fields[phase]=="1"
+            return False
+        if chooser_name:
+            # Confirm actual widget hit testing, not just a pointer position.
+            # A changing panel can have correct coordinates before its
+            # response is eligible for interaction.
+            def widget_hover():
+                frame=chrome_frame()
+                return frame if frame and frame[0]>=hover[0] and layout_position(name)==pos and chooser_response(frame,1) else None
+            hover=wait(widget_hover,"actual chooser button hover "+name,seconds=10)
         hit=host.query_pointer()
         require(hit.same_screen and hit.child==X.NONE and abs(hit.win_x-x)<=1 and abs(hit.win_y-y)<=1 and layout_position(name)==pos,
                 f"chrome pointer target {name}: child={hit.child} xy={hit.win_x},{hit.win_y} expected={x},{y}")
@@ -102,7 +119,7 @@ def main():
         try:
             def pressed():
                 frame=chrome_frame()
-                return frame if frame and frame[0]>hover[0] and frame[index]==1 and abs(frame[1]-x)<=1 and abs(frame[2]-y)<=1 else None
+                return frame if frame and frame[0]>hover[0] and frame[index]==1 and abs(frame[1]-x)<=1 and abs(frame[2]-y)<=1 and (not chooser_name or chooser_response(frame,2)) else None
             down=wait(pressed,"egui button press "+name,seconds=10)
         finally:
             xtest.fake_input(d,X.ButtonRelease,button);d.sync()
@@ -117,7 +134,13 @@ def main():
         def released():
             frame=chrome_frame()
             return frame if frame and frame[0]>down[0] and frame[index]==0 else None
-        wait(released,"egui button release "+name,seconds=10)
+        release=wait(released,"egui button release "+name,seconds=10)
+        if chooser_name:
+            # An accepted button closes its panel. The click response is
+            # published on the accepting frame; persistent native admission
+            # must still be verified separately by open_editor.
+            require(chooser_response(release,3) or status()[0]==chooser_name,
+                    "chooser release did not admit "+name+": "+repr(read("chooser-input")))
     def topology(active):
         name,peers=status()
         require(name==active,f"unexpected active {name}")
@@ -263,6 +286,12 @@ def main():
             wait(lambda:read("ui-file-status")=="saved\n","real UI native save")
             require(ask("state")[-2:]==["0","1"],"saved synthetic document")
             picker_saved=base/"photocraft/live-save.pcraft";picker_bytes=picker_saved.read_bytes()
+            checkpoint_record=wait(lambda:read("ui-checkpoint-status").strip(),"acknowledged Photo checkpoint")
+            require(checkpoint_record.startswith("saved "),"independent checkpoint publication")
+            checkpoint=base/checkpoint_record.split(" ",1)[1]
+            require(checkpoint.parent.parent==base and checkpoint.parent.name.startswith("qa-photo-checkpoint-") and checkpoint.name==picker_saved.name,"checkpoint path confinement")
+            require(checkpoint.read_bytes()==picker_bytes and checkpoint.stat().st_ino!=picker_saved.stat().st_ino,"independent checkpoint bytes")
+            require(checkpoint.parent.stat().st_mode & 0o077==0,"private checkpoint directory")
             click("ui_file_save");click("ui_file_confirm")
             wait(lambda:read("ui-file-status")=="exists\n","picker save collision refused")
             require(picker_saved.read_bytes()==picker_bytes,"picker never overwrites saved bytes")
@@ -391,7 +420,7 @@ def main():
             # CI-only admission for the existing native edit/save proofs.
             # Closing below is always through the visible installed UI.
             (base/"qa-lifecycle-fixture").write_text("synthetic native edit/save acceptance only\n")
-            retained=[(saved,saved_bytes),(source,picker_bytes),(target,picker_bytes),(os_source,picker_bytes),(os_target,picker_bytes)]
+            retained=[(saved,saved_bytes),(source,picker_bytes),(target,picker_bytes),(os_source,picker_bytes),(os_target,picker_bytes),(checkpoint,picker_bytes)]
             for name,filename in (("vectorcraft","selected.vectorcraft"),("designcraft","selected.designcraft"),("pdfcraft","selected.pdf")):
                 open_editor(name)
                 peer=status()[1][name][0]
@@ -563,6 +592,40 @@ def main():
             require((catalog/"catalog.snap").is_file() and (catalog/"catalog.snap").stat().st_size>0,"catalog closing snapshot")
             require(not (catalog/"catalog.lock.owner").exists(),"catalog owner note released at peer exit")
             print("MOSAIC_M13B_INSTALLED_CATALOG_CLOSE_PASS lightcraft",flush=True)
+            # Exercise an actual second Photo peer loss after acknowledged
+            # save. Keep all existing seven-engine close gates above intact.
+            open_editor("photocraft")
+            crashed=base/read("directory-photocraft").strip()
+            require(crashed.name=="photocraft-2","fresh Photo attempt")
+            require(ask("edit")[-2:]==["1","1"],"dirty second Photo native document")
+            click("ui_file_save");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="saved\n","second native save acknowledgment")
+            second_record=read("ui-checkpoint-status").strip()
+            require(second_record.startswith("saved ") and second_record!=checkpoint_record,"new recovery checkpoint")
+            second_checkpoint=base/second_record.split(" ",1)[1]
+            original=crashed/"live-save.pcraft";original_bytes=original.read_bytes()
+            require(second_checkpoint.read_bytes()==original_bytes and second_checkpoint.stat().st_ino!=original.stat().st_ino,"new independent checkpoint")
+            # Actual existing private loss injection; never report this as a clean exit.
+            require(ask("crash")==["lost"],"actual saved Photo peer loss")
+            wait(lambda:layout_position("retry") is not None,"crashed Photo retry UI")
+            require("photocraft" not in status()[1] and not (crashed/"exit").exists(),"no false clean close")
+            require(original.read_bytes()==original_bytes and second_checkpoint.read_bytes()==original_bytes,"crash preserved original and independent recovery copy")
+            # Reopen a fresh peer. Recovery does not automatically overwrite or
+            # open anything: explicit import/reopen UI still governs documents.
+            click("retry")
+            wait(lambda:status()[1].get("photocraft",(0,0,0))[2]==1,"fresh Photo peer after loss",seconds=110)
+            require(read("directory-photocraft")=="photocraft-3","fresh recovery attempt")
+            fresh=base/"photocraft-3"
+            require(not (fresh/"live-save.pcraft").exists(),"retry does not overwrite or silently restore")
+            # Give the new native peer a clean saved document, then close normally.
+            require(ask("edit")[-2:]==["1","1"],"fresh native fixture edit")
+            click("ui_file_save");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="saved\n","fresh peer save")
+            click("ui_close_document");wait(lambda:read("ui-document-close-status")=="closed\n","fresh native close")
+            click("ui_close_workspace");wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","fresh peer clean close")
+            require(read("photocraft-3/exit")=="clean\n","retry peer clean exit")
+            retained.extend([(original,original_bytes),(second_checkpoint,original_bytes)])
+            print("MOSAIC_M13D_ACKNOWLEDGED_PHOTO_CHECKPOINT_LOSS_PASS",flush=True)
             require(status()==("home",{}) and not read("exit") and not read("ui-exit-admitted"),"fresh empty host before terminal click")
             click("ui_exit_preview",terminal=True)
             require(all(path.read_bytes()==payload for path,payload in retained),"all saved native bytes preserved after host exit")
