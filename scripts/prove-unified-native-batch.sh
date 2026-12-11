@@ -190,3 +190,8 @@ grep -Fx MOSAIC_M13D_ACTUAL_HOST_CRASH_PASS "$scratch/qa-host-crash.log"
 timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-host-restart" --qa-package "$scratch/qa-install" --qa-commit "$commit" --host-crash-recover "$scratch/qa-host-crash" 2>&1 | tee "$scratch/qa-host-restart.log"
 grep -Fx MOSAIC_M13D_RESTART_CHECKPOINT_ADMITTED "$scratch/qa-host-restart/host.log"
 grep -Fx MOSAIC_M13D_HOST_RESTART_RECOVERY_PASS "$scratch/qa-host-restart.log"
+
+# D.4.1: actual saved Film project recovery, separate private session.
+mkdir -m 700 "$scratch/qa-film-recovery"
+timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-film-recovery" --qa-package "$scratch/qa-install" --qa-commit "$commit" --film-recovery 2>&1 | tee "$scratch/qa-film-recovery.log"
+grep -Fx MOSAIC_M13D_FILM_SAVED_RECOVERY_PASS "$scratch/qa-film-recovery.log"
