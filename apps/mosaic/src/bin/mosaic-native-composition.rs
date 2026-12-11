@@ -138,8 +138,17 @@ impl Host{
             restore_queue.reverse();restore_active=manifest.active_workspace();
             assert!(restore_active.is_some());
         }
+        // Only the installed launcher may explicitly admit a copied saved
+        // checkpoint into a fresh synthetic session. Never resume old IPC.
+        let photo_recovery=if dir.join("qa-preview").is_file()&&std::env::var("MOSAIC_QA_RESTART_RECOVERY").as_deref()==Ok("1"){
+            let source=dir.join("qa-photo-restart/recovery.pcraft");
+            if fs::symlink_metadata(&source).is_ok_and(|m|m.is_file()&&m.len()>0&&m.len()<=128*1024*1024){
+                publish_observation(&dir,"ui-recovery-status","available\n");
+                Some((0,source))
+            }else{publish_observation(&dir,"ui-recovery-status","refused\n");None}
+        }else{None};
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),import_picker:false,os_dialog:None,photo_recovery:None,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),import_picker:false,os_dialog:None,photo_recovery,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -588,6 +597,20 @@ impl Host{
                                 let result=import_preview_photo(&p.dir,&folder,name,128*1024*1024);
                                 if result.is_err(){let _=fs::remove_dir(&folder);}
                                 let copy=result?;
+                                // Durable per-checkpoint receipt, after durable
+                                // payload publication and before acknowledging.
+                                // A crash before this receipt leaves no admitted
+                                // restart candidate for this attempt.
+                                use std::io::Write;
+                                let mut options=fs::OpenOptions::new();options.write(true).create_new(true);
+                                #[cfg(unix)]{
+                                    use std::os::unix::fs::OpenOptionsExt;
+                                    options.mode(0o600);
+                                }
+                                let mut receipt=options.open(folder.join("checkpoint.ready"))?;
+                                writeln!(receipt,"MOSAIC_PHOTO_CHECKPOINT 1 {name} {}",fs::metadata(&copy)?.len())?;
+                                receipt.sync_all()?;drop(receipt);
+                                fs::File::open(&folder)?.sync_all()?;
                                 fs::File::open(&self.dir)?.sync_all()?;
                                 Ok(copy)
                             })();
@@ -892,7 +915,7 @@ impl eframe::App for Host{
                             if let Some((generation,_))=&self.photo_recovery{
                                 if self.peers.iter().any(|p|p.w==w&&p.attempt.generation>*generation){
                                     let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,
-                                        egui::Button::new(format!("Copy saved recovery (attempt {generation})")));
+                                        egui::Button::new(if *generation==0{"Copy saved recovery from previous session".into()}else{format!("Copy saved recovery (attempt {generation})")}));
                                     record(&mut layout,"ui_recover_photo",&r,ppp);
                                     if r.clicked(){recover_photo=true;}
                                 }

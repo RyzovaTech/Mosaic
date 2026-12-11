@@ -93,22 +93,66 @@ def check(package,commit):
         elf(package/"bin"/t)
         require(os.access(package/"bin"/t,os.X_OK),"binary not executable")
     return m
-def launch(package,session,commit):
+def admit_restart_photo(source,session,commit,checkpoint):
+    # Explicitly selected trusted synthetic session, not arbitrary manifest
+    # paths or discovery. The operator must have stopped its process group.
+    require(source.is_absolute() and source.resolve(strict=True)==source
+            and session.resolve(strict=True)==session and source!=session
+            and source.parent==session.parent,"separate canonical sibling sessions required")
+    private_dir(source);private_dir(session)
+    regular(source/"qa-preview",256)
+    require((source/"qa-preview").read_text()=="internal synthetic preview only\n"+commit+"\n","same-revision preview source required")
+    require(not os.path.lexists(source/"exit"),"clean or ambiguous source exit not admitted")
+    require(re.fullmatch(r"qa-photo-checkpoint-[1-9][0-9]{0,19}-[1-9][0-9]{0,19}",checkpoint) is not None,"invalid checkpoint identifier")
+    folder=source/checkpoint
+    private_dir(folder)
+    regular(folder/"checkpoint.ready",256)
+    record=(folder/"checkpoint.ready").read_text()
+    match=re.fullmatch(r"MOSAIC_PHOTO_CHECKPOINT 1 ([A-Za-z0-9_-]{1,73}\.pcraft) ([1-9][0-9]{0,8})\n",record)
+    require(match is not None,"invalid checkpoint receipt")
+    name,size=match[1],int(match[2])
+    payload=folder/name
+    before=regular(payload,128*1024*1024)
+    require(before.st_size==size,"checkpoint length mismatch")
+    destdir=session/"qa-photo-restart";destdir.mkdir(mode=0o700)
+    dest=destdir/"recovery.pcraft"
+    # No overwrite, no source mutation; validate exact copy in a trusted
+    # directory. This is not protection against hostile same-user changes.
+    with payload.open("rb") as reader,dest.open("xb") as writer:
+        data=reader.read(128*1024*1024+1)
+        require(len(data)==size,"checkpoint changed while reading")
+        writer.write(data);writer.flush();os.fsync(writer.fileno())
+    dest.chmod(0o600)
+    require(digest(dest)==digest(payload) and regular(payload,128*1024*1024).st_size==size,"checkpoint changed during transfer")
+    for directory in (destdir,session):
+        fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+    print("MOSAIC_M13D_RESTART_CHECKPOINT_ADMITTED",flush=True)
+def launch(package,session,commit,recover_from=None,recover_checkpoint=None):
     check(package,commit)
     require(sys.platform=="linux" and platform.machine()=="x86_64","Linux x86-64 only")
     require(os.environ.get("DISPLAY") and os.environ.get("MOSAIC_PRIVATE_XVFB")=="1","authorized isolated X11 display required (run xvfb-run or approved private GUI session)")
     private_dir(session)
-    require(not any((session/n).exists() for n in ("root","request","reply","exit","qa-preview","launch-profile",*TARGETS[1:])),"fresh synthetic session required")
+    require(not any(os.path.lexists(session/n) for n in ("root","request","reply","exit","qa-preview","launch-profile","qa-photo-restart",*TARGETS[1:])),"fresh synthetic session required")
+    require((recover_from is None)==(recover_checkpoint is None),"both explicit recovery arguments required")
     # Trusted locally staged binaries only; ldd is not a sandbox or signature check.
     for t in TARGETS:
         result=subprocess.run(["ldd",str(package/"bin"/t)],capture_output=True,text=True,check=True,timeout=30)
         require("not found" not in result.stdout,"missing runtime dependency: "+t)
     profile=session/"launch-profile";profile.mkdir(mode=0o700)
     env=dict(os.environ,HOME=str(profile),MOSAIC_BATCH_DIR=str(session),MOSAIC_PEER_BIN_DIR=str(package/"bin"),WGPU_BACKEND="vulkan")
-    for key in ("WAYLAND_DISPLAY","MOSAIC_FIXTURE_AUTO_RESTORE"):env.pop(key,None)
+    for key in ("WAYLAND_DISPLAY","MOSAIC_FIXTURE_AUTO_RESTORE","MOSAIC_QA_RESTART_RECOVERY"):env.pop(key,None)
+    if recover_from is not None:
+        admit_restart_photo(recover_from,session,commit,recover_checkpoint)
+        env["MOSAIC_QA_RESTART_RECOVERY"]="1"
     for key,name in (("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_CACHE_HOME","cache"),("XDG_STATE_HOME","state"),("TMPDIR","tmp")):
         path=profile/name;path.mkdir(mode=0o700);env[key]=str(path)
-    with (session/"qa-preview").open("x") as f:f.write("internal synthetic preview only\n")
+    with (session/"qa-preview").open("x") as f:
+        f.write("internal synthetic preview only\n"+commit+"\n");f.flush();os.fsync(f.fileno())
+    fd=os.open(session,os.O_RDONLY|os.O_DIRECTORY)
+    try:os.fsync(fd)
+    finally:os.close(fd)
     print("MOSAIC_M13_LOCAL_LAUNCH_ADMITTED",flush=True)
     executable=str(package/"bin/host")
     os.execve(executable,[executable,"--private-native-composition"],env)
@@ -119,10 +163,13 @@ def main():
         q=sub.add_parser(mode);q.add_argument("--package",type=Path,required=True);q.add_argument("--commit",required=True)
         q.add_argument("--acknowledge-internal",action="store_true",required=True,help="operator confirms authorized internal synthetic QA, not public distribution")
         if mode=="stage":q.add_argument("--bins",type=Path,required=True)
-        if mode=="launch":q.add_argument("--session",type=Path,required=True)
+        if mode=="launch":
+            q.add_argument("--session",type=Path,required=True)
+            q.add_argument("--recover-from",type=Path,help="explicit stopped private synthetic source session")
+            q.add_argument("--recover-checkpoint",help="explicit acknowledged checkpoint directory name")
     a=p.parse_args()
     package=a.package.absolute()
     if a.mode=="stage":stage(a.bins.absolute(),package,a.commit)
     elif a.mode=="check":check(package,a.commit);print("MOSAIC_M13_LOCAL_INTEGRITY_PASS")
-    else:launch(package,a.session.absolute(),a.commit)
+    else:launch(package,a.session.absolute(),a.commit,a.recover_from.absolute() if a.recover_from else None,a.recover_checkpoint)
 if __name__=="__main__":main()
