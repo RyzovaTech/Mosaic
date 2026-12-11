@@ -86,7 +86,7 @@ impl Region{
 fn parse_request(s:&str)->(u64,&str){
     let mut fields=s.split_whitespace();let seq=fields.next().expect("sequence").parse().expect("sequence number");
     let op=fields.next().expect("operation");assert!(fields.next().is_none());
-    assert!(matches!(op,"state"|"edit"|"close"|"probe"|"finish"|"quit"|"crash"|"save_live"|"reopen_live"|"m1_edit"|"m1_save"|"m1_open"|"m1_finish"|"link_edit"|"link_reopen"),"unknown fixture operation");
+    assert!(matches!(op,"state"|"edit"|"close"|"probe"|"finish"|"quit"|"crash"|"save_live"|"reopen_live"|"m1_edit"|"m1_save"|"m1_open"|"m1_finish"|"link_edit"|"link_reopen"|"recovery_edit"),"unknown fixture operation");
     (seq,op)
 }
 struct Peer{
@@ -478,6 +478,12 @@ impl Host{
             assert!(self.dir.join("m1-fixture").is_file()||installed_test);
         }
         if op.starts_with("link_"){assert!(self.dir.join("link-fixture").is_file());assert_eq!(w,if op=="link_reopen"{Workspace::Film}else{Workspace::Photo});}
+        if op=="recovery_edit"{
+            assert!(w==Workspace::Photo&&self.dir.join("qa-preview").is_file()
+                &&self.dir.join("qa-lifecycle-fixture").is_file()
+                &&self.photo_recovery.as_ref().is_some_and(|(g,_)|self.peers.iter().any(|p|p.w==w&&p.ready&&p.attempt.generation>*g)),
+                "private lost-attempt recovery fixture only");
+        }
         let p=self.peers.iter_mut().find(|p|p.w==w&&p.ready).expect("ready native editor");
         self.surfaces.accepts_input(p.id.unwrap()).expect("active surface");
         if op=="crash"{
@@ -503,9 +509,9 @@ impl Host{
                 let fields:Vec<_>=reply.split_whitespace().collect();
                 assert_eq!(fields.len(),7,"native reply shape");
                 if fields[0].parse::<u64>().unwrap()==pending.peer_seq{
-                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","m1_edit"=>"m1_edited","m1_save"=>"m1_saved","m1_open"|"m1_finish"=>fields[1],"ui_close"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"));fields[1]},"ui_close_document"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_doc_closed"));fields[1]},"ui_save_native"|"ui_reopen_native"=>{assert!(matches!(fields[1],"ui_file_saved"|"ui_file_copied"|"ui_file_flushed"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"));fields[1]},"probe"=>fields[1],"link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>{assert!(matches!(fields[1],"link_applied"|"link_refused"));fields[1]},"link_reopen"=>"link_reopened",_=>unreachable!()};
+                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","m1_edit"=>"m1_edited","m1_save"=>"m1_saved","m1_open"|"m1_finish"=>fields[1],"ui_close"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"));fields[1]},"ui_close_document"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_doc_closed"));fields[1]},"ui_save_native"|"ui_reopen_native"=>{assert!(matches!(fields[1],"ui_file_saved"|"ui_file_copied"|"ui_file_flushed"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"));fields[1]},"probe"=>fields[1],"recovery_edit"=>"recovery_edited","link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>{assert!(matches!(fields[1],"link_applied"|"link_refused"));fields[1]},"link_reopen"=>"link_reopened",_=>unreachable!()};
                     assert_eq!(fields[1],expected);
-                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"m1_edited"|"m1_saved"|"m1_opened"|"m1_closed"|"m1_dirty"|"m1_order"|"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"|"ui_doc_closed"|"ui_file_saved"|"ui_file_copied"|"ui_file_flushed"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"|"link_edited"|"link_published"|"link_applied"|"link_refused"|"link_reopened"));
+                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"m1_edited"|"m1_saved"|"m1_opened"|"m1_closed"|"m1_dirty"|"m1_order"|"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"|"ui_doc_closed"|"ui_file_saved"|"ui_file_copied"|"ui_file_flushed"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"|"recovery_edited"|"link_edited"|"link_published"|"link_applied"|"link_refused"|"link_reopened"));
                     for field in &fields[2..]{let _:u64=field.parse().unwrap();}
                     pending.reply=Some(fields[1..].join(" "));
                 }

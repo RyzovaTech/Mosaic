@@ -225,6 +225,17 @@ impl Peer {
                 }else{"ui_file_invalid"}
             },
             "probe"=>self.editor.gesture(),
+            "recovery_edit"=>{
+                let root=self.dir.parent().unwrap();
+                assert!(Editor::WORKSPACE==Workspace::Photo&&root.join("qa-preview").is_file()
+                    &&root.join("qa-lifecycle-fixture").is_file()&&self.edited&&NativeEditor::dirty(&self.editor),
+                    "private edited recovery fixture only");
+                // Reuse the actual Photo engine fill operation and its
+                // independent rendered before/after pixel comparison.
+                // No simulated document or shortcut result.
+                self.editor.link_edit();self.editor.assert_edited();
+                assert!(NativeEditor::dirty(&self.editor));"recovery_edited"
+            },
             "link_edit"|"link_publish_1"|"link_publish_2"|"link_apply_1"|"link_apply_2"|"link_reopen"=>{
                 assert!(self.dir.parent().unwrap().join("link-fixture").is_file()&&self.edited,"private edited link fixture only");
                 match op{

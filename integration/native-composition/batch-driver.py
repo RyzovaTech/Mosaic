@@ -620,8 +620,14 @@ def main():
             # Explicit recovery never replaces the current native document.
             require(read("ui-recovery-status")=="available\n","lost attempt checkpoint offered")
             require(ask("edit")[-2:]==["1","1"],"fresh native fixture edit")
-            native_edit_chord("photocraft","undo","Control_L","z")
-            require(ask("probe")[0]=="undo" and ask("state")[-2]=="1","fresh distinct dirty native content")
+            require(ask("probe")[0]=="redo","fresh native baseline pixels")
+            # A recovery fixture needs distinct real content, not an additional
+            # shortcut test. Existing original Undo/Redo gates remain elsewhere.
+            recolor=ask("recovery_edit")
+            require(recolor[0]=="recovery_edited" and recolor[-2:]==["1","1"],"actual native recolor")
+            require(ask("probe")[0]=="redo" and ask("state")[-2]=="1","fresh distinct dirty native content")
+            # Photo's probe labels mean before/after pixel matches, not which
+            # command ran. After recolor, 'redo' is red and 'undo' is saved blue.
             fresh_tabs=read("photocraft-3/native-tabs").strip()
             fresh_xid=status()[1]["photocraft"][0]
             click("ui_recover_photo")
@@ -629,20 +635,21 @@ def main():
             recovered=fresh/"recovered.pcraft"
             require(recovered.read_bytes()==original_bytes and second_checkpoint.read_bytes()==original_bytes
                     and recovered.stat().st_ino!=second_checkpoint.stat().st_ino,"independent recovery copy bytes")
-            require(ask("probe")[0]=="undo" and ask("state")[-2]=="1" and read("photocraft-3/native-tabs").strip()==fresh_tabs,"copy preserves dirty native document")
+            require(ask("probe")[0]=="redo" and ask("state")[-2]=="1" and read("photocraft-3/native-tabs").strip()==fresh_tabs,"copy preserves dirty native document")
             click("ui_recover_photo")
             wait(lambda:read("ui-recovery-status")=="exists\n","recovery copy collision refused")
             require(recovered.read_bytes()==original_bytes,"no overwrite of recovery copy")
             click("ui_file_open");click("ui_file_choice_recovered.pcraft");click("ui_file_confirm")
             wait(lambda:read("ui-file-status")=="dirty\n","recovered document cannot discard unsaved changes")
-            require(ask("probe")[0]=="undo","dirty recovery refusal preserves native pixels")
+            require(ask("probe")[0]=="redo","dirty recovery refusal preserves native pixels")
             click("ui_file_save");click("ui_file_confirm")
             wait(lambda:read("ui-file-status")=="saved\n","fresh peer save")
-            require(ask("probe")[0]=="undo" and ask("state")[-2]=="0","fresh document saved separately")
+            require(ask("probe")[0]=="redo" and ask("state")[-2]=="0","fresh document saved separately")
             fresh_bytes=(fresh/"live-save.pcraft").read_bytes()
+            require(fresh_bytes!=original_bytes,"fresh native saved document differs from crash checkpoint")
             click("ui_file_open");click("ui_file_choice_recovered.pcraft");click("ui_file_confirm")
             wait(lambda:read("ui-file-status")=="opened\n","explicit native recovery reopen")
-            require(ask("probe")[0]=="redo" and ask("state")[-2]=="0" and status()[1]["photocraft"][0]==fresh_xid,"actual recovered native pixels in same new peer")
+            require(ask("probe")[0]=="undo" and ask("state")[-2]=="0" and status()[1]["photocraft"][0]==fresh_xid,"actual recovered baseline pixels in same new peer")
             require(read("photocraft-3/native-tabs").strip()!=fresh_tabs,"native replacement document identity")
             retained.extend([(recovered,original_bytes),(fresh/"live-save.pcraft",fresh_bytes)])
             print("MOSAIC_M13D_EXPLICIT_PHOTO_RECOVERY_PASS",flush=True)
