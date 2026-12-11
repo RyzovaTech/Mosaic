@@ -27,7 +27,11 @@ def main():
     parser.add_argument("--link-only",action="store_true")
     parser.add_argument("--qa-package",type=pathlib.Path)
     parser.add_argument("--qa-commit")
+    parser.add_argument("--host-crash-source",action="store_true")
+    parser.add_argument("--host-crash-recover",type=pathlib.Path)
     args=parser.parse_args()
+    require(not (args.host_crash_source and args.host_crash_recover),"conflicting recovery modes")
+    require(not (args.host_crash_source or args.host_crash_recover) or args.qa_package is not None,"installed recovery mode required")
     require(sum((args.chooser_only,args.menu_preflight,args.restart_only,args.lifecycle_only,args.auto_restore,args.live_files_only,args.m1_only,args.link_only,args.qa_package is not None))<=1,"conflicting test modes")
     shell,bins,base=(path.resolve(strict=True) for path in (args.shell,args.bins,args.base))
     if args.m1_only:(base/"m1-fixture").write_text("private native document fixture\n")
@@ -46,6 +50,15 @@ def main():
         require(bool(args.qa_commit),"exact internal QA commit required")
         package=args.qa_package.resolve(strict=True)
         command=["/usr/bin/python3",str(package/"launch.py"),"launch","--package",str(package),"--session",str(base),"--commit",args.qa_commit,"--acknowledge-internal"]
+        if args.host_crash_recover:
+            old=args.host_crash_recover.resolve(strict=True)
+            record=(old/"ui-checkpoint-status").read_text().split()
+            require(len(record)==2 and record[0]=="saved","source checkpoint acknowledged")
+            relative=pathlib.Path(record[1])
+            require(len(relative.parts)==2,"source checkpoint identity")
+            checkpoint=old/relative
+            checkpoint_bytes=checkpoint.read_bytes()
+            command+=["--recover-from",str(old),"--recover-checkpoint",relative.parts[0]]
     proc=subprocess.Popen(command,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
     d=display.Display();root=d.screen().root;seq=0
     def wait(fn,label,seconds=30,allow_exit=False):
@@ -260,6 +273,49 @@ def main():
         # The host publishes layout during its first frame, before the X11 window is mapped.
         # Wait for the real mapping acknowledgment, not merely a metadata record.
         wait(lambda:host.get_attributes().map_state==X.IsViewable,"viewable Rust host before any topology assertion")
+        if args.host_crash_source:
+            require(status()==("home",{}),"fresh crash source host")
+            open_editor("photocraft")
+            require(ask("edit")[-2:]==["1","1"],"actual source native edit")
+            click("ui_file_save");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="saved\n","source native save")
+            record=read("ui-checkpoint-status").split()
+            require(len(record)==2 and record[0]=="saved","source checkpoint acknowledged")
+            checkpoint=base/record[1];payload=checkpoint.read_bytes()
+            original=base/"photocraft/live-save.pcraft"
+            require(original.read_bytes()==payload and (checkpoint.parent/"checkpoint.ready").is_file(),"durable source checkpoint and receipt")
+            require(proc.poll() is None and ask("state")[-2]=="0","live host and saved native peer")
+            # Kill the actual installed host and its isolated peer group.
+            # No clean exit is inferred from forced termination.
+            os.killpg(proc.pid,signal.SIGKILL)
+            require(proc.wait(timeout=15)==-signal.SIGKILL,"actual host process crash")
+            require(not (base/"exit").exists() and not (base/"photocraft/exit").exists(),"no false clean acknowledgment")
+            require(original.read_bytes()==payload and checkpoint.read_bytes()==payload,"crash preserves both saved files")
+            print("MOSAIC_M13D_ACTUAL_HOST_CRASH_PASS",flush=True)
+            return
+        if args.host_crash_recover:
+            require(status()==("home",{}) and read("ui-recovery-status")=="available\n","fresh host admits explicit saved checkpoint without opening editor")
+            require((base/"qa-photo-restart/recovery.pcraft").read_bytes()==checkpoint_bytes,"launcher copy exact bytes")
+            open_editor("photocraft")
+            require(ask("edit")[-2:]==["1","1"],"fresh native fixture edit")
+            require(ask("probe")[0]=="redo","known native baseline pixels")
+            click("ui_recover_photo")
+            wait(lambda:read("ui-recovery-status")=="copied\n","explicit recovery copy after host restart")
+            recovered=base/"photocraft/recovered.pcraft"
+            require(recovered.read_bytes()==checkpoint_bytes and ask("state")[-2]=="1","copy retains current dirty document")
+            click("ui_file_open");click("ui_file_choice_recovered.pcraft");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="dirty\n","restart recovery refuses dirty reopen")
+            click("ui_file_save");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="saved\n","fresh document saved separately")
+            click("ui_file_open");click("ui_file_choice_recovered.pcraft");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="opened\n","actual native reopen after host restart")
+            require(ask("probe")[0]=="redo" and ask("state")[-2]=="0","native recovered baseline pixels")
+            click("ui_close_document");wait(lambda:read("ui-document-close-status")=="closed\n","recovered document close")
+            click("ui_close_workspace");wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","recovered peer close")
+            click("ui_exit_preview",terminal=True)
+            require(checkpoint.read_bytes()==checkpoint_bytes and recovered.read_bytes()==checkpoint_bytes and not (old/"exit").exists(),"old source unchanged after new host exit")
+            print("MOSAIC_M13D_HOST_RESTART_RECOVERY_PASS",flush=True)
+            return
         if args.qa_package:
             require(status()==("home",{}),"installed preview starts empty")
             open_editor("photocraft")

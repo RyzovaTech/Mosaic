@@ -182,3 +182,11 @@ done
 grep -Fx "MOSAIC_M13B_INSTALLED_CATALOG_CLOSE_PASS lightcraft" "$scratch/qa-install.log"
 grep -Fx MOSAIC_M13_LOCAL_LAUNCH_ADMITTED "$scratch/qa-session/host.log"
 echo MOSAIC_M13_INTERNAL_INSTALL_GATE_PASS
+# Separate actual host crash and fresh installed restart. The old session
+# is never relaunched; the operator explicitly admits its saved checkpoint.
+mkdir -m 700 "$scratch/qa-host-crash" "$scratch/qa-host-restart"
+timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-host-crash" --qa-package "$scratch/qa-install" --qa-commit "$commit" --host-crash-source 2>&1 | tee "$scratch/qa-host-crash.log"
+grep -Fx MOSAIC_M13D_ACTUAL_HOST_CRASH_PASS "$scratch/qa-host-crash.log"
+timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-host-restart" --qa-package "$scratch/qa-install" --qa-commit "$commit" --host-crash-recover "$scratch/qa-host-crash" 2>&1 | tee "$scratch/qa-host-restart.log"
+grep -Fx MOSAIC_M13D_RESTART_CHECKPOINT_ADMITTED "$scratch/qa-host-restart/host.log"
+grep -Fx MOSAIC_M13D_HOST_RESTART_RECOVERY_PASS "$scratch/qa-host-restart.log"
