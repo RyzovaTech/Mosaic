@@ -13,7 +13,7 @@ use eframe::egui;
 use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest};
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use mosaic_core::native_ui::{parse_native_tabs,FocusOwner,focus_owner};
-use mosaic_core::{document_service::FileOperation,file_admission::{preview_native_path,import_preview_photo,import_preview_photo_as,preview_photo_dialog_name}};
+use mosaic_core::{document_service::FileOperation,file_admission::{preview_native_path,import_preview_photo,import_preview_photo_as,preview_photo_dialog_name,copy_preview_native}};
 use mosaic_core::{live_linking::{Coordinator,Ticket,Completion,Fault as LinkFault},universal_project::{UniversalProject,NodeId,LinkId,LinkMode,Representation}};
 use mosaic_core::resources::{Activity,activity,host_poll_ms,parse_rss_kib};
 use mosaic_core::output_center::{History,Readiness,package_readiness,native_frame_readiness,publish_package_png,publish_saved_png};
@@ -108,7 +108,7 @@ struct Host{
     project_mode:ProjectMode,project_message:String,
     link:Option<LinkFixture>,navigator:Option<Navigator>,
     about:Option<u8>,reduce_motion:bool,reveal_started:Option<Instant>,close_message:String,
-    file_picker:Option<FileOperation>,file_name:String,import_picker:bool,os_dialog:Option<Child>,photo_recovery:Option<(u64,PathBuf)>,
+    file_picker:Option<FileOperation>,file_name:String,import_picker:bool,os_dialog:Option<Child>,photo_recovery:Option<(u64,PathBuf)>,film_recovery:Option<(u64,PathBuf)>,
     input_frame:u64,split:Option<Split>,low_resource:bool,resource_sample:Option<Instant>,resource_text:String,tabs_cache:Option<(Workspace,String,Option<usize>)>,output_open:bool,history:History,output_message:String,output_count:u64,restore_count:u64,
     shelf:Shelf,shelf_open:bool,shelf_query:String,shelf_filter:ShelfFilter,shelf_selected:Option<NodeId>,palette:bool,shelf_focus:bool,
 }
@@ -148,7 +148,7 @@ impl Host{
             }else{publish_observation(&dir,"ui-recovery-status","refused\n");None}
         }else{None};
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),import_picker:false,os_dialog:None,photo_recovery,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),import_picker:false,os_dialog:None,photo_recovery,film_recovery:None,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -212,6 +212,10 @@ impl Host{
             // verified native ACK, never a manifest or a directory scan.
             self.photo_recovery=p.checkpoint.clone().map(|path|(p.attempt.generation,path));
             publish_observation(&self.dir,"ui-recovery-status",if self.photo_recovery.is_some(){"available\n"}else{"unavailable\n"});
+        }
+        if p.w==Workspace::Film&&self.dir.join("qa-preview").is_file(){
+            self.film_recovery=p.checkpoint.clone().map(|path|(p.attempt.generation,path));
+            publish_observation(&self.dir,"ui-film-recovery-status",if self.film_recovery.is_some(){"available\n"}else{"unavailable\n"});
         }
         if self.split.is_some_and(|s|s.contains(p.w)){self.split=None;}
         if matches!(p.w,Workspace::Photo|Workspace::Film){
@@ -583,18 +587,21 @@ impl Host{
                         // Only a sequence-matched native clean save ACK can
                         // create a saved checkpoint. Copy independently of the
                         // original peer; a failed copy must not falsify Save.
-                        if pending.w==Workspace::Photo&&pending.op=="ui_save_native"&&label=="saved"{
+                        if matches!(pending.w,Workspace::Photo|Workspace::Film)&&pending.op=="ui_save_native"&&label=="saved"{
+                            let (kind,receipt_kind,status_key)=if pending.w==Workspace::Photo{
+                                ("photo","MOSAIC_PHOTO_CHECKPOINT","ui-checkpoint-status")
+                            }else{("film","MOSAIC_FILM_CHECKPOINT","ui-film-checkpoint-status")};
                             let checkpoint=(||->std::io::Result<PathBuf>{
                                 let record=bounded(&p.dir,"ui-file-selection",120).ok_or_else(||std::io::Error::other("missing save selection"))?;
                                 let (ticket,name)=record.trim_end().split_once(' ').ok_or_else(||std::io::Error::other("invalid save selection"))?;
                                 if ticket.parse::<u64>().ok()!=Some(pending.peer_seq){return Err(std::io::Error::other("stale save selection"));}
-                                let folder=self.dir.join(format!("qa-photo-checkpoint-{}-{}",p.attempt.generation,pending.peer_seq));
+                                let folder=self.dir.join(format!("qa-{kind}-checkpoint-{}-{}",p.attempt.generation,pending.peer_seq));
                                 fs::create_dir(&folder)?;
                                 #[cfg(unix)]{
                                     use std::os::unix::fs::PermissionsExt;
                                     fs::set_permissions(&folder,fs::Permissions::from_mode(0o700))?;
                                 }
-                                let result=import_preview_photo(&p.dir,&folder,name,128*1024*1024);
+                                let result=copy_preview_native(pending.w,&p.dir,&folder,name,name,128*1024*1024);
                                 if result.is_err(){let _=fs::remove_dir(&folder);}
                                 let copy=result?;
                                 // Durable per-checkpoint receipt, after durable
@@ -608,7 +615,7 @@ impl Host{
                                     options.mode(0o600);
                                 }
                                 let mut receipt=options.open(folder.join("checkpoint.ready"))?;
-                                writeln!(receipt,"MOSAIC_PHOTO_CHECKPOINT 1 {name} {}",fs::metadata(&copy)?.len())?;
+                                writeln!(receipt,"{receipt_kind} 1 {name} {}",fs::metadata(&copy)?.len())?;
                                 receipt.sync_all()?;drop(receipt);
                                 fs::File::open(&folder)?.sync_all()?;
                                 fs::File::open(&self.dir)?.sync_all()?;
@@ -618,12 +625,12 @@ impl Host{
                                 Ok(copy)=>{
                                     p.checkpoint=Some(copy.clone());
                                     let relative=copy.strip_prefix(&self.dir).expect("private checkpoint").to_str().expect("portable checkpoint");
-                                    publish_observation(&self.dir,"ui-checkpoint-status",&format!("saved {relative}\n"));
+                                    publish_observation(&self.dir,status_key,&format!("saved {relative}\n"));
                                     self.close_message.push_str(" Independent saved checkpoint retained.");
                                 },
                                 Err(err)=>{
-                                    eprintln!("Photo checkpoint not confirmed: {err}");
-                                    publish_observation(&self.dir,"ui-checkpoint-status","failed\n");
+                                    eprintln!("{} checkpoint not confirmed: {err}",pending.w.name());
+                                    publish_observation(&self.dir,status_key,"failed\n");
                                     self.close_message.push_str(" Recovery copy not confirmed; original save acknowledged.");
                                 },
                             }
@@ -729,6 +736,27 @@ impl Host{
         self.focus_needed=true;
         publish_observation(&self.dir,"ui-recovery-status",&format!("{label}\n"));
     }
+    fn ui_recover_film_copy(&mut self){
+        let result=(||->std::io::Result<PathBuf>{
+            if !self.dir.join("qa-preview").is_file()||self.pending.is_some()||self.active()!=Some(Workspace::Film)
+                ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some()
+                ||self.file_picker.is_some()||self.import_picker||self.os_dialog.is_some(){
+                return Err(std::io::Error::other("Film recovery not admitted"));
+            }
+            let (generation,source)=self.film_recovery.as_ref().ok_or_else(||std::io::Error::other("no acknowledged Film checkpoint"))?;
+            let p=self.peers.iter().find(|p|p.w==Workspace::Film&&p.ready&&p.attempt.generation>*generation)
+                .ok_or_else(||std::io::Error::other("fresh Film attempt required"))?;
+            if self.surfaces.accepts_input(p.id.unwrap()).is_err(){return Err(std::io::Error::other("inactive recovery surface"));}
+            let folder=source.parent().ok_or_else(||std::io::Error::other("missing checkpoint directory"))?;
+            if folder.parent()!=Some(self.dir.as_path()){return Err(std::io::Error::other("invalid checkpoint directory"));}
+            let name=source.file_name().and_then(|v|v.to_str()).ok_or_else(||std::io::Error::other("invalid checkpoint name"))?;
+            copy_preview_native(Workspace::Film,folder,&p.dir,name,"recovered.fcproj",128*1024*1024)
+        })();
+        let label=match result{Ok(_)=>"copied",Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>"exists",Err(_)=>"refused"};
+        self.close_message=format!("Saved Film project recovery: {label}. Reopen recovered.fcproj separately. Linked media is not recovered.");
+        self.focus_needed=true;
+        publish_observation(&self.dir,"ui-film-recovery-status",&format!("{label}\n"));
+    }
     fn ui_native_file(&mut self,op:FileOperation){
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()
             ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
@@ -793,7 +821,7 @@ impl eframe::App for Host{
         self.poll_pending();
         self.poll_attach();
         self.restore_step();self.observe_split_focus();
-        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;let mut file_confirm=None;let mut import_confirm=false;let mut os_dialog_open=false;let mut recover_photo=false;
+        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;let mut file_confirm=None;let mut import_confirm=false;let mut os_dialog_open=false;let mut recover_photo=false;let mut recover_film=false;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
             ui.horizontal_wrapped(|ui|{
                 let mark=branding::logo(ui,20.,self.active().map_or(Mark::Full,Mark::Active));
@@ -921,6 +949,16 @@ impl eframe::App for Host{
                                 }
                             }
                         }
+                        if w==Workspace::Film{
+                            if let Some((generation,_))=&self.film_recovery{
+                                if self.peers.iter().any(|p|p.w==w&&p.attempt.generation>*generation){
+                                    let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,
+                                        egui::Button::new(format!("Copy saved Film recovery (attempt {generation})")));
+                                    record(&mut layout,"ui_recover_film",&r,ppp);
+                                    if r.clicked(){recover_film=true;}
+                                }
+                            }
+                        }
                         if w==Workspace::Photo&&self.dir.join("qa-photo-inbox").is_dir(){
                             let r=ui.button("Import private Photo copy…");record(&mut layout,"ui_import_photo",&r,ppp);
                             if r.clicked(){self.file_picker=None;self.import_picker=true;self.file_name.clear();self.focus_needed=true;}
@@ -1015,6 +1053,7 @@ impl eframe::App for Host{
         if let Some(op)=file_confirm{self.sync_surfaces();self.ui_native_file(op);}
         if import_confirm{self.sync_surfaces();self.ui_import_photo();}
         if recover_photo{self.sync_surfaces();self.ui_recover_photo_copy();}
+        if recover_film{self.sync_surfaces();self.ui_recover_film_copy();}
         if close_workspace{self.ui_close(false);}
         if close_document{self.ui_close(true);}
         if exit_preview&&self.peers.is_empty()&&self.pending.is_none(){

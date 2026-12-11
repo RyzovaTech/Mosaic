@@ -45,21 +45,29 @@ pub fn import_preview_photo(inbox:&Path,peer:&Path,name:&str,max_bytes:u64)->io:
 /// Same trusted sibling-directory boundary with an explicit new leaf name.
 /// Used by recovery to avoid overwriting a fresh native document.
 pub fn import_preview_photo_as(inbox:&Path,peer:&Path,name:&str,destination:&str,max_bytes:u64)->io::Result<PathBuf>{
+    copy_preview_native(Workspace::Photo,inbox,peer,name,destination,max_bytes)
+}
+/// Copy a single native document between trusted private sibling directories.
+/// Film admission covers only the saved project file, not external media.
+pub fn copy_preview_native(workspace:Workspace,inbox:&Path,peer:&Path,name:&str,destination:&str,max_bytes:u64)->io::Result<PathBuf>{
+    if !matches!(workspace,Workspace::Photo|Workspace::Film){
+        return Err(invalid("unsupported saved checkpoint workspace"));
+    }
     for dir in [inbox,peer]{
         if !dir.is_absolute()||!fs::symlink_metadata(dir)?.is_dir()||dir.canonicalize()?!=dir{
             return Err(invalid("real canonical private directory required"));
         }
     }
     if inbox==peer||inbox.parent()!=peer.parent(){return Err(invalid("separate sibling private directories required"));}
-    let source=preview_photo_path(inbox,name)?;
-    preview_photo_path(peer,destination)?;
+    let source=preview_native_path(workspace,inbox,name)?;
+    preview_native_path(workspace,peer,destination)?;
     let metadata=fs::symlink_metadata(&source)?;
     if !metadata.is_file()||metadata.len()==0||metadata.len()>max_bytes{return Err(invalid("bounded regular nonempty source required"));}
     #[cfg(unix)]{
         use std::os::unix::fs::MetadataExt;
         if metadata.nlink()!=1{return Err(invalid("linked source refused"));}
     }
-    let selection=SelectedFile::from_picker(Workspace::Photo,PickPurpose::OpenNative,source)?;
+    let selection=SelectedFile::from_picker(workspace,PickPurpose::OpenNative,source)?;
     import_selected(selection,peer,destination,max_bytes)
 }
 /// A native dialog result is not a filesystem grant. Require the exact
@@ -196,6 +204,22 @@ mod tests{
         assert!(import_preview_photo_as(&inbox,&peer,"art.pcraft","../escape.pcraft",100).is_err());
         assert!(import_preview_photo_as(&inbox,&peer,"art.pcraft","bad.pdf",100).is_err());
         assert_eq!(fs::read(&source).unwrap(),b"native bytes");
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn film_checkpoint_copy_is_typed_and_non_destructive(){
+        let root=std::env::temp_dir().join(format!("mosaic-film-checkpoint-{}",std::process::id()));
+        fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();
+        let old=root.join("old");let fresh=root.join("fresh");
+        fs::create_dir(&old).unwrap();fs::create_dir(&fresh).unwrap();
+        fs::write(old.join("saved.fcproj"),b"synthetic project bytes").unwrap();
+        let copy=copy_preview_native(Workspace::Film,&old,&fresh,"saved.fcproj","recovered.fcproj",100).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(),b"synthetic project bytes");
+        assert_eq!(fs::read(old.join("saved.fcproj")).unwrap(),b"synthetic project bytes");
+        for name in ["recovered.fcproj","wrong.pcraft","../escape.fcproj"]{
+            assert!(copy_preview_native(Workspace::Film,&old,&fresh,"saved.fcproj",name,100).is_err());
+        }
+        assert!(copy_preview_native(Workspace::Photo,&old,&fresh,"saved.fcproj","other.pcraft",100).is_err());
+        assert!(copy_preview_native(Workspace::Light,&old,&fresh,"catalog","catalog",100).is_err());
         fs::remove_dir_all(root).unwrap();
     }
     #[test]fn selected_file_is_copied_without_overwrite_or_source_mutation(){
