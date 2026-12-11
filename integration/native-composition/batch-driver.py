@@ -617,10 +617,35 @@ def main():
             require(read("directory-photocraft")=="photocraft-3","fresh recovery attempt")
             fresh=base/"photocraft-3"
             require(not (fresh/"live-save.pcraft").exists(),"retry does not overwrite or silently restore")
-            # Give the new native peer a clean saved document, then close normally.
+            # Explicit recovery never replaces the current native document.
+            require(read("ui-recovery-status")=="available\n","lost attempt checkpoint offered")
             require(ask("edit")[-2:]==["1","1"],"fresh native fixture edit")
+            native_edit_chord("photocraft","undo","Control_L","z")
+            require(ask("probe")[0]=="undo" and ask("state")[-2]=="1","fresh distinct dirty native content")
+            fresh_tabs=read("photocraft-3/native-tabs").strip()
+            fresh_xid=status()[1]["photocraft"][0]
+            click("ui_recover_photo")
+            wait(lambda:read("ui-recovery-status")=="copied\n","explicit saved checkpoint copy")
+            recovered=fresh/"recovered.pcraft"
+            require(recovered.read_bytes()==original_bytes and second_checkpoint.read_bytes()==original_bytes
+                    and recovered.stat().st_ino!=second_checkpoint.stat().st_ino,"independent recovery copy bytes")
+            require(ask("probe")[0]=="undo" and ask("state")[-2]=="1" and read("photocraft-3/native-tabs").strip()==fresh_tabs,"copy preserves dirty native document")
+            click("ui_recover_photo")
+            wait(lambda:read("ui-recovery-status")=="exists\n","recovery copy collision refused")
+            require(recovered.read_bytes()==original_bytes,"no overwrite of recovery copy")
+            click("ui_file_open");click("ui_file_choice_recovered.pcraft");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="dirty\n","recovered document cannot discard unsaved changes")
+            require(ask("probe")[0]=="undo","dirty recovery refusal preserves native pixels")
             click("ui_file_save");click("ui_file_confirm")
             wait(lambda:read("ui-file-status")=="saved\n","fresh peer save")
+            require(ask("probe")[0]=="undo" and ask("state")[-2]=="0","fresh document saved separately")
+            fresh_bytes=(fresh/"live-save.pcraft").read_bytes()
+            click("ui_file_open");click("ui_file_choice_recovered.pcraft");click("ui_file_confirm")
+            wait(lambda:read("ui-file-status")=="opened\n","explicit native recovery reopen")
+            require(ask("probe")[0]=="redo" and ask("state")[-2]=="0" and status()[1]["photocraft"][0]==fresh_xid,"actual recovered native pixels in same new peer")
+            require(read("photocraft-3/native-tabs").strip()!=fresh_tabs,"native replacement document identity")
+            retained.extend([(recovered,original_bytes),(fresh/"live-save.pcraft",fresh_bytes)])
+            print("MOSAIC_M13D_EXPLICIT_PHOTO_RECOVERY_PASS",flush=True)
             click("ui_close_document");wait(lambda:read("ui-document-close-status")=="closed\n","fresh native close")
             click("ui_close_workspace");wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","fresh peer clean close")
             require(read("photocraft-3/exit")=="clean\n","retry peer clean exit")
