@@ -13,7 +13,7 @@ use eframe::egui;
 use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest};
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use mosaic_core::native_ui::{parse_native_tabs,FocusOwner,focus_owner};
-use mosaic_core::{document_service::FileOperation,file_admission::{preview_native_path,import_preview_photo,import_preview_photo_as,preview_photo_dialog_name,copy_preview_native}};
+use mosaic_core::{document_service::FileOperation,file_admission::{preview_native_path,import_preview_photo,import_preview_photo_as,preview_photo_dialog_name,copy_preview_native,copy_preview_catalog_snapshot}};
 use mosaic_core::{live_linking::{Coordinator,Ticket,Completion,Fault as LinkFault},universal_project::{UniversalProject,NodeId,LinkId,LinkMode,Representation}};
 use mosaic_core::resources::{Activity,activity,host_poll_ms,parse_rss_kib};
 use mosaic_core::output_center::{History,Readiness,package_readiness,native_frame_readiness,publish_package_png,publish_saved_png};
@@ -108,7 +108,7 @@ struct Host{
     project_mode:ProjectMode,project_message:String,
     link:Option<LinkFixture>,navigator:Option<Navigator>,
     about:Option<u8>,reduce_motion:bool,reveal_started:Option<Instant>,close_message:String,
-    file_picker:Option<FileOperation>,file_name:String,import_picker:bool,os_dialog:Option<Child>,photo_recovery:Option<(u64,PathBuf)>,film_recovery:Option<(u64,PathBuf)>,
+    file_picker:Option<FileOperation>,file_name:String,import_picker:bool,os_dialog:Option<Child>,photo_recovery:Option<(u64,PathBuf)>,film_recovery:Option<(u64,PathBuf)>,other_recovery:Vec<(Workspace,u64,PathBuf)>,recover_light_start:bool,
     input_frame:u64,split:Option<Split>,low_resource:bool,resource_sample:Option<Instant>,resource_text:String,tabs_cache:Option<(Workspace,String,Option<usize>)>,output_open:bool,history:History,output_message:String,output_count:u64,restore_count:u64,
     shelf:Shelf,shelf_open:bool,shelf_query:String,shelf_filter:ShelfFilter,shelf_selected:Option<NodeId>,palette:bool,shelf_focus:bool,
 }
@@ -148,7 +148,7 @@ impl Host{
             }else{publish_observation(&dir,"ui-recovery-status","refused\n");None}
         }else{None};
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),import_picker:false,os_dialog:None,photo_recovery,film_recovery:None,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),import_picker:false,os_dialog:None,photo_recovery,film_recovery:None,other_recovery:Vec::new(),recover_light_start:false,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -175,6 +175,16 @@ impl Host{
         let w=attempt.workspace;
         let name=if attempt.generation==1{slug(w).to_owned()}else{format!("{}-{}",slug(w),attempt.generation)};
         let dir=self.dir.join(name);fs::create_dir(&dir)?;
+        if w==Workspace::Light&&self.recover_light_start{
+            if !self.dir.join("qa-preview").is_file(){return Err("private catalog recovery only".into());}
+            let (_,generation,source)=self.other_recovery.iter().find(|(kind,g,_)|*kind==w&&attempt.generation>*g)
+                .ok_or("no lost catalog checkpoint")?;
+            let folder=source.parent().ok_or("missing catalog checkpoint folder")?;
+            if folder.parent()!=Some(self.dir.as_path()){return Err("invalid catalog checkpoint folder".into());}
+            let catalog=dir.join("catalog");fs::create_dir(&catalog)?;
+            copy_preview_catalog_snapshot(folder,&catalog,128*1024*1024)?;
+            publish(&dir,"recovered-catalog",&format!("{generation}\n"));
+        }
         let restart=self.dir.join("restart-fixtures");
         if restart.is_dir(){
             let names:&[&str]=match w{
@@ -216,6 +226,11 @@ impl Host{
         if p.w==Workspace::Film&&self.dir.join("qa-preview").is_file(){
             self.film_recovery=p.checkpoint.clone().map(|path|(p.attempt.generation,path));
             publish_observation(&self.dir,"ui-film-recovery-status",if self.film_recovery.is_some(){"available\n"}else{"unavailable\n"});
+        }
+        if !matches!(p.w,Workspace::Photo|Workspace::Film)&&self.dir.join("qa-preview").is_file(){
+            self.other_recovery.retain(|(w,_,_)|*w!=p.w);
+            if let Some(path)=p.checkpoint.clone(){self.other_recovery.push((p.w,p.attempt.generation,path));}
+            publish_observation(&self.dir,&format!("ui-{}-recovery-status",slug(p.w)),if p.checkpoint.is_some(){"available\n"}else{"unavailable\n"});
         }
         if self.split.is_some_and(|s|s.contains(p.w)){self.split=None;}
         if matches!(p.w,Workspace::Photo|Workspace::Film){
@@ -584,13 +599,20 @@ impl Host{
                             "ui_file_saved"=>"saved","ui_file_copied"=>"copied","ui_file_flushed"=>"flushed","ui_file_opened"=>"opened","ui_file_dirty"=>"dirty","ui_file_exists"=>"exists","ui_file_invalid"=>"invalid",_=>"failed",
                         };
                         self.close_message=format!("Native {} file operation: {label}.",pending.w.name());
-                        // Only a sequence-matched native clean save ACK can
-                        // create a saved checkpoint. Copy independently of the
-                        // original peer; a failed copy must not falsify Save.
-                        if matches!(pending.w,Workspace::Photo|Workspace::Film)&&pending.op=="ui_save_native"&&label=="saved"{
-                            let (kind,receipt_kind,status_key)=if pending.w==Workspace::Photo{
-                                ("photo","MOSAIC_PHOTO_CHECKPOINT","ui-checkpoint-status")
-                            }else{("film","MOSAIC_FILM_CHECKPOINT","ui-film-checkpoint-status")};
+                        // A sequence-matched native publication ACK only:
+                        // Design copy does NOT mark the original saved; Light
+                        // acknowledges a compacted catalog, not a file save.
+                        let checkpoint_ack=match pending.w{
+                            Workspace::Design=>label=="copied",
+                            Workspace::Light=>label=="flushed",
+                            _=>label=="saved",
+                        };
+                        if pending.op=="ui_save_native"&&checkpoint_ack{
+                            let (kind,receipt_kind,status_key)=match pending.w{
+                                Workspace::Photo=>("photo","MOSAIC_PHOTO_CHECKPOINT","ui-checkpoint-status".to_owned()),
+                                Workspace::Film=>("film","MOSAIC_FILM_CHECKPOINT","ui-film-checkpoint-status".to_owned()),
+                                w=>(slug(w),"MOSAIC_NATIVE_CHECKPOINT",format!("ui-{}-checkpoint-status",slug(w))),
+                            };
                             let checkpoint=(||->std::io::Result<PathBuf>{
                                 let record=bounded(&p.dir,"ui-file-selection",120).ok_or_else(||std::io::Error::other("missing save selection"))?;
                                 let (ticket,name)=record.trim_end().split_once(' ').ok_or_else(||std::io::Error::other("invalid save selection"))?;
@@ -601,7 +623,12 @@ impl Host{
                                     use std::os::unix::fs::PermissionsExt;
                                     fs::set_permissions(&folder,fs::Permissions::from_mode(0o700))?;
                                 }
-                                let result=copy_preview_native(pending.w,&p.dir,&folder,name,name,128*1024*1024);
+                                let result=if pending.w==Workspace::Light{
+                                    let catalog=preview_native_path(Workspace::Light,&p.dir,name)?;
+                                    let log=fs::symlink_metadata(catalog.join("catalog.log"))?;
+                                    if !log.is_file()||log.len()!=0{return Err(std::io::Error::other("catalog must have empty compacted journal"));}
+                                    copy_preview_catalog_snapshot(&catalog,&folder,128*1024*1024)
+                                }else{copy_preview_native(pending.w,&p.dir,&folder,name,name,128*1024*1024)};
                                 if result.is_err(){let _=fs::remove_dir(&folder);}
                                 let copy=result?;
                                 // Durable per-checkpoint receipt, after durable
@@ -615,7 +642,8 @@ impl Host{
                                     options.mode(0o600);
                                 }
                                 let mut receipt=options.open(folder.join("checkpoint.ready"))?;
-                                writeln!(receipt,"{receipt_kind} 1 {name} {}",fs::metadata(&copy)?.len())?;
+                                let leaf=copy.file_name().and_then(|v|v.to_str()).ok_or_else(||std::io::Error::other("checkpoint leaf"))?;
+                                writeln!(receipt,"{receipt_kind} 1 {leaf} {}",fs::metadata(&copy)?.len())?;
                                 receipt.sync_all()?;drop(receipt);
                                 fs::File::open(&folder)?.sync_all()?;
                                 fs::File::open(&self.dir)?.sync_all()?;
@@ -625,12 +653,12 @@ impl Host{
                                 Ok(copy)=>{
                                     p.checkpoint=Some(copy.clone());
                                     let relative=copy.strip_prefix(&self.dir).expect("private checkpoint").to_str().expect("portable checkpoint");
-                                    publish_observation(&self.dir,status_key,&format!("saved {relative}\n"));
+                                    publish_observation(&self.dir,&status_key,&format!("saved {relative}\n"));
                                     self.close_message.push_str(" Independent saved checkpoint retained.");
                                 },
                                 Err(err)=>{
                                     eprintln!("{} checkpoint not confirmed: {err}",pending.w.name());
-                                    publish_observation(&self.dir,status_key,"failed\n");
+                                    publish_observation(&self.dir,&status_key,"failed\n");
                                     self.close_message.push_str(" Recovery copy not confirmed; original save acknowledged.");
                                 },
                             }
@@ -757,6 +785,30 @@ impl Host{
         self.focus_needed=true;
         publish_observation(&self.dir,"ui-film-recovery-status",&format!("{label}\n"));
     }
+    fn ui_recover_other_copy(&mut self,w:Workspace){
+        let result=(||->std::io::Result<PathBuf>{
+            if !matches!(w,Workspace::Vector|Workspace::Effects|Workspace::Design|Workspace::Pdf)
+                ||!self.dir.join("qa-preview").is_file()||self.pending.is_some()||self.active()!=Some(w)
+                ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some()
+                ||self.file_picker.is_some()||self.import_picker||self.os_dialog.is_some(){
+                return Err(std::io::Error::other("recovery not admitted"));
+            }
+            let (_,generation,source)=self.other_recovery.iter().find(|(kind,_,_)|*kind==w)
+                .ok_or_else(||std::io::Error::other("missing lost checkpoint"))?;
+            let p=self.peers.iter().find(|p|p.w==w&&p.ready&&p.attempt.generation>*generation)
+                .ok_or_else(||std::io::Error::other("fresh attempt required"))?;
+            if self.surfaces.accepts_input(p.id.unwrap()).is_err(){return Err(std::io::Error::other("inactive recovery surface"));}
+            let folder=source.parent().ok_or_else(||std::io::Error::other("missing checkpoint folder"))?;
+            if folder.parent()!=Some(self.dir.as_path()){return Err(std::io::Error::other("invalid checkpoint folder"));}
+            let name=source.file_name().and_then(|v|v.to_str()).ok_or_else(||std::io::Error::other("invalid checkpoint name"))?;
+            let destination=match w{Workspace::Vector=>"recovered.vectorcraft",Workspace::Effects=>"recovered.ecproj",Workspace::Design=>"recovered.designcraft",Workspace::Pdf=>"recovered.pdf",_=>unreachable!()};
+            copy_preview_native(w,folder,&p.dir,name,destination,128*1024*1024)
+        })();
+        let label=match result{Ok(_)=>"copied",Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>"exists",Err(_)=>"refused"};
+        self.close_message=format!("{} recovery copy: {label}. Reopen separately; current document unchanged.",w.name());
+        self.focus_needed=true;
+        publish_observation(&self.dir,&format!("ui-{}-recovery-status",slug(w)),&format!("{label}\n"));
+    }
     fn ui_native_file(&mut self,op:FileOperation){
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()
             ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some(){return;}
@@ -821,7 +873,7 @@ impl eframe::App for Host{
         self.poll_pending();
         self.poll_attach();
         self.restore_step();self.observe_split_focus();
-        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;let mut file_confirm=None;let mut import_confirm=false;let mut os_dialog_open=false;let mut recover_photo=false;let mut recover_film=false;
+        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;let mut file_confirm=None;let mut import_confirm=false;let mut os_dialog_open=false;let mut recover_photo=false;let mut recover_film=false;let mut recover_other=None;let mut recover_light=false;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
             ui.horizontal_wrapped(|ui|{
                 let mark=branding::logo(ui,20.,self.active().map_or(Mark::Full,Mark::Active));
@@ -959,6 +1011,16 @@ impl eframe::App for Host{
                                 }
                             }
                         }
+                        if matches!(w,Workspace::Vector|Workspace::Effects|Workspace::Design|Workspace::Pdf){
+                            if let Some((_,generation,_))=self.other_recovery.iter().find(|(kind,_,_)|*kind==w){
+                                if self.peers.iter().any(|p|p.w==w&&p.attempt.generation>*generation){
+                                    let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,
+                                        egui::Button::new(format!("Copy saved {} recovery",w.name())));
+                                    record(&mut layout,"ui_recover_other",&r,ppp);
+                                    if r.clicked(){recover_other=Some(w);}
+                                }
+                            }
+                        }
                         if w==Workspace::Photo&&self.dir.join("qa-photo-inbox").is_dir(){
                             let r=ui.button("Import private Photo copy…");record(&mut layout,"ui_import_photo",&r,ppp);
                             if r.clicked(){self.file_picker=None;self.import_picker=true;self.file_name.clear();self.focus_needed=true;}
@@ -1054,6 +1116,7 @@ impl eframe::App for Host{
         if import_confirm{self.sync_surfaces();self.ui_import_photo();}
         if recover_photo{self.sync_surfaces();self.ui_recover_photo_copy();}
         if recover_film{self.sync_surfaces();self.ui_recover_film_copy();}
+        if let Some(w)=recover_other{self.sync_surfaces();self.ui_recover_other_copy(w);}
         if close_workspace{self.ui_close(false);}
         if close_document{self.ui_close(true);}
         if exit_preview&&self.peers.is_empty()&&self.pending.is_none(){
@@ -1360,11 +1423,19 @@ impl eframe::App for Host{
                 ui.heading("Workspace unavailable");ui.label(message);
                 let r=ui.button("Retry with fresh fixture");record(&mut layout,"retry",&r,ppp);
                 if r.clicked(){open=Some(*w);}
+                if *w==Workspace::Light&&self.other_recovery.iter().any(|(kind,_,_)|*kind==*w){
+                    let r=ui.button("Start new catalog from saved snapshot");record(&mut layout,"ui_recover_light",&r,ppp);
+                    if r.clicked(){recover_light=true;}
+                }
             }else if !self.peers.iter().any(|p|Some(p.w)==self.active()&&p.ready){ui.spinner();ui.label("Starting original editor…");}
         });
         if self.pending.is_none(){
             // The retry button lives in the content panel rather than the tab strip.
-            if let Some(w)=open{if self.faults.iter().any(|(kind,_)|*kind==w){self.open(w);}}
+            if recover_light&&self.active()==Some(Workspace::Light)&&self.faults.iter().any(|(w,_)|*w==Workspace::Light){
+                self.recover_light_start=true;
+                self.open(Workspace::Light);
+                self.recover_light_start=false;
+            }else if let Some(w)=open{if self.faults.iter().any(|(kind,_)|*kind==w){self.open(w);}}
         }
         if let Some(command)=shelf_command{
             if command.available(self.shelf_context()){

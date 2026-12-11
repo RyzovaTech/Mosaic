@@ -195,3 +195,10 @@ grep -Fx MOSAIC_M13D_HOST_RESTART_RECOVERY_PASS "$scratch/qa-host-restart.log"
 mkdir -m 700 "$scratch/qa-film-recovery"
 timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-film-recovery" --qa-package "$scratch/qa-install" --qa-commit "$commit" --film-recovery 2>&1 | tee "$scratch/qa-film-recovery.log"
 grep -Fx MOSAIC_M13D_FILM_SAVED_RECOVERY_PASS "$scratch/qa-film-recovery.log"
+
+# D.4.2–D.4.6: independent installed recovery gates for all remaining engines.
+for engine in vectorcraft effectcraft designcraft pdfcraft lightcraft; do
+  mkdir -m 700 "$scratch/qa-recovery-$engine"
+  timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-recovery-$engine" --qa-package "$scratch/qa-install" --qa-commit "$commit" --remaining-recovery "$engine" 2>&1 | tee "$scratch/qa-recovery-$engine.log"
+  grep -Fx "MOSAIC_M13D_SAVED_RECOVERY_PASS $engine" "$scratch/qa-recovery-$engine.log"
+done

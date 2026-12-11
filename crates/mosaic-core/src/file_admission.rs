@@ -50,7 +50,7 @@ pub fn import_preview_photo_as(inbox:&Path,peer:&Path,name:&str,destination:&str
 /// Copy a single native document between trusted private sibling directories.
 /// Film admission covers only the saved project file, not external media.
 pub fn copy_preview_native(workspace:Workspace,inbox:&Path,peer:&Path,name:&str,destination:&str,max_bytes:u64)->io::Result<PathBuf>{
-    if !matches!(workspace,Workspace::Photo|Workspace::Film){
+    if workspace==Workspace::Light{
         return Err(invalid("unsupported saved checkpoint workspace"));
     }
     for dir in [inbox,peer]{
@@ -69,6 +69,26 @@ pub fn copy_preview_native(workspace:Workspace,inbox:&Path,peer:&Path,name:&str,
     }
     let selection=SelectedFile::from_picker(workspace,PickPurpose::OpenNative,source)?;
     import_selected(selection,peer,destination,max_bytes)
+}
+/// Copy only a compacted catalog snapshot, never a lock, journal tail,
+/// media or arbitrary directory tree. Both folders belong to private QA.
+/// The caller must establish native compaction before copying a live catalog.
+pub fn copy_preview_catalog_snapshot(source:&Path,dest:&Path,max_bytes:u64)->io::Result<PathBuf>{
+    for dir in [source,dest]{
+        if !dir.is_absolute()||!fs::symlink_metadata(dir)?.is_dir()||dir.canonicalize()?!=dir{
+            return Err(invalid("canonical catalog directory required"));
+        }
+    }
+    if source==dest{return Err(invalid("independent catalog required"));}
+    let path=source.join("catalog.snap");
+    let meta=fs::symlink_metadata(&path)?;
+    if !meta.is_file()||meta.len()==0||meta.len()>max_bytes{return Err(invalid("bounded snapshot required"));}
+    #[cfg(unix)]{
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink()!=1{return Err(invalid("linked snapshot refused"));}
+    }
+    let selected=SelectedFile::from_picker(Workspace::Light,PickPurpose::OpenNative,path)?;
+    import_selected(selected,dest,"catalog.snap",max_bytes)
 }
 /// A native dialog result is not a filesystem grant. Require the exact
 /// absolute path of a single file inside the existing synthetic inbox.
@@ -204,6 +224,21 @@ mod tests{
         assert!(import_preview_photo_as(&inbox,&peer,"art.pcraft","../escape.pcraft",100).is_err());
         assert!(import_preview_photo_as(&inbox,&peer,"art.pcraft","bad.pdf",100).is_err());
         assert_eq!(fs::read(&source).unwrap(),b"native bytes");
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn catalog_snapshot_copy_excludes_lock_and_log(){
+        let root=std::env::temp_dir().join(format!("mosaic-catalog-checkpoint-{}",std::process::id()));
+        fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();
+        let old=root.join("old");let new=root.join("new");
+        fs::create_dir(&old).unwrap();fs::create_dir(&new).unwrap();
+        fs::write(old.join("catalog.snap"),b"snapshot").unwrap();
+        fs::write(old.join("catalog.lock"),b"lock").unwrap();
+        fs::write(old.join("catalog.log"),b"journal").unwrap();
+        let copy=copy_preview_catalog_snapshot(&old,&new,100).unwrap();
+        assert_eq!(fs::read(copy).unwrap(),b"snapshot");
+        assert_eq!(fs::read_dir(&new).unwrap().count(),1);
+        assert!(copy_preview_catalog_snapshot(&old,&new,100).is_err());
+        assert!(copy_preview_catalog_snapshot(&old,&old,100).is_err());
         fs::remove_dir_all(root).unwrap();
     }
     #[test]fn film_checkpoint_copy_is_typed_and_non_destructive(){
