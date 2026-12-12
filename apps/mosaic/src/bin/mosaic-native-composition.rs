@@ -247,6 +247,7 @@ impl Host{
         if let Some(q)=self.pending.take(){
             if q.w==p.w{
                 if matches!(q.op.as_str(),"ui_close"|"ui_close_document"){self.close_message="Editor lost during close; clean shutdown was not confirmed.".into();publish_observation(&self.dir,if q.op=="ui_close"{"ui-close-status"}else{"ui-document-close-status"},"lost\n");}
+                else if q.op=="ui_photo_draft"{publish_observation(&self.dir,"ui-draft-status","lost\n");}
                 else if matches!(q.op.as_str(),"ui_save_native"|"ui_reopen_native"){self.close_message="File operation outcome unknown; inspect retained files before retry.".into();publish_observation(&self.dir,"ui-file-status","lost\n");}
                 else{publish(&self.dir,"reply",&format!("{} lost\n",q.host_seq));}
             }
@@ -507,7 +508,7 @@ impl Host{
         }
         if op.starts_with("link_"){assert!(self.dir.join("link-fixture").is_file());assert_eq!(w,if op=="link_reopen"{Workspace::Film}else{Workspace::Photo});}
         if op=="recovery_evidence"{
-            assert!(matches!(w,Workspace::Vector|Workspace::Effects|Workspace::Design|Workspace::Pdf|Workspace::Light)
+            assert!(matches!(w,Workspace::Photo|Workspace::Vector|Workspace::Effects|Workspace::Design|Workspace::Pdf|Workspace::Light)
                 &&self.dir.join("qa-preview").is_file()&&self.dir.join("qa-lifecycle-fixture").is_file(),
                 "private native recovery evidence only");
         }
@@ -542,9 +543,9 @@ impl Host{
                 let fields:Vec<_>=reply.split_whitespace().collect();
                 assert_eq!(fields.len(),7,"native reply shape");
                 if fields[0].parse::<u64>().unwrap()==pending.peer_seq{
-                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","m1_edit"=>"m1_edited","m1_save"=>"m1_saved","m1_open"|"m1_finish"=>fields[1],"ui_close"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"));fields[1]},"ui_close_document"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_doc_closed"));fields[1]},"ui_save_native"|"ui_reopen_native"=>{assert!(matches!(fields[1],"ui_file_saved"|"ui_file_copied"|"ui_file_flushed"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"));fields[1]},"probe"=>fields[1],"recovery_edit"=>"recovery_edited","recovery_evidence"=>"recovery_observed","link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>{assert!(matches!(fields[1],"link_applied"|"link_refused"));fields[1]},"link_reopen"=>"link_reopened",_=>unreachable!()};
+                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","m1_edit"=>"m1_edited","m1_save"=>"m1_saved","m1_open"|"m1_finish"=>fields[1],"ui_close"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"));fields[1]},"ui_close_document"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_doc_closed"));fields[1]},"ui_save_native"|"ui_reopen_native"=>{assert!(matches!(fields[1],"ui_file_saved"|"ui_file_copied"|"ui_file_flushed"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"));fields[1]},"ui_photo_draft"=>{assert!(matches!(fields[1],"ui_draft_copied"|"ui_draft_refused"));fields[1]},"probe"=>fields[1],"recovery_edit"=>"recovery_edited","recovery_evidence"=>"recovery_observed","link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>{assert!(matches!(fields[1],"link_applied"|"link_refused"));fields[1]},"link_reopen"=>"link_reopened",_=>unreachable!()};
                     assert_eq!(fields[1],expected);
-                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"m1_edited"|"m1_saved"|"m1_opened"|"m1_closed"|"m1_dirty"|"m1_order"|"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"|"ui_doc_closed"|"ui_file_saved"|"ui_file_copied"|"ui_file_flushed"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"|"recovery_edited"|"recovery_observed"|"link_edited"|"link_published"|"link_applied"|"link_refused"|"link_reopened"));
+                    assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"m1_edited"|"m1_saved"|"m1_opened"|"m1_closed"|"m1_dirty"|"m1_order"|"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"|"ui_doc_closed"|"ui_file_saved"|"ui_file_copied"|"ui_file_flushed"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"|"ui_draft_copied"|"ui_draft_refused"|"recovery_edited"|"recovery_observed"|"link_edited"|"link_published"|"link_applied"|"link_refused"|"link_reopened"));
                     for field in &fields[2..]{let _:u64=field.parse().unwrap();}
                     pending.reply=Some(fields[1..].join(" "));
                 }
@@ -598,6 +599,30 @@ impl Host{
                         else{("unknown","Native document close could not be confirmed.")};
                         self.close_message=message.into();self.focus_needed=true;
                         publish_observation(&self.dir,"ui-document-close-status",&format!("{label}\n"));
+                    },
+                    "ui_photo_draft"=>{
+                        let label=if reply.starts_with("ui_draft_copied "){
+                            let result=(||->std::io::Result<PathBuf>{
+                                let name=format!("draft-{}.pcraft",pending.peer_seq);
+                                let folder=self.dir.join(format!("qa-photo-draft-{}-{}",p.attempt.generation,pending.peer_seq));
+                                let mut builder=fs::DirBuilder::new();
+                                #[cfg(unix)]{
+                                    use std::os::unix::fs::DirBuilderExt;builder.mode(0o700);
+                                }
+                                builder.create(&folder)?;
+                                let copy=copy_preview_native(Workspace::Photo,&p.dir,&folder,&name,&name,128*1024*1024)?;
+                                fs::File::open(&folder)?.sync_all()?;
+                                fs::File::open(&self.dir)?.sync_all()?;
+                                Ok(copy)
+                            })();
+                            match result{
+                                Ok(copy)=>{p.checkpoint=Some(copy);"protected"},
+                                Err(err)=>{eprintln!("Photo draft checkpoint not confirmed: {err}");"failed"},
+                            }
+                        }else{"refused"};
+                        self.close_message=format!("Photo draft: {label}. This is not a normal Save; unsaved changes remain dirty.");
+                        self.focus_needed=true;
+                        publish_observation(&self.dir,"ui-draft-status",&format!("{label}\n"));
                     },
                     "ui_save_native"|"ui_reopen_native"=>{
                         let label=match reply.split_whitespace().next().unwrap_or(""){
@@ -765,7 +790,7 @@ impl Host{
             import_preview_photo_as(folder,&p.dir,name,"recovered.pcraft",128*1024*1024)
         })();
         let label=match result{Ok(_)=>"copied",Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>"exists",Err(_)=>"refused"};
-        self.close_message=format!("Saved Photo recovery: {label}. Reopen recovered.pcraft separately after saving current changes.");
+        self.close_message=format!("Photo recovery copy: {label}. Reopen recovered.pcraft separately after saving current changes.");
         self.focus_needed=true;
         publish_observation(&self.dir,"ui-recovery-status",&format!("{label}\n"));
     }
@@ -813,6 +838,16 @@ impl Host{
         self.close_message=format!("{} recovery copy: {label}. Reopen separately; current document unchanged.",w.name());
         self.focus_needed=true;
         publish_observation(&self.dir,&format!("ui-{}-recovery-status",slug(w)),&format!("{label}\n"));
+    }
+    fn ui_photo_draft(&mut self){
+        if !self.dir.join("qa-preview").is_file()||self.active()!=Some(Workspace::Photo)||self.pending.is_some()
+            ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some()
+            ||self.file_picker.is_some()||self.import_picker||self.os_dialog.is_some(){return;}
+        let Some(p)=self.peers.iter_mut().find(|p|p.w==Workspace::Photo&&p.ready)else{return;};
+        if self.surfaces.accepts_input(p.id.unwrap()).is_err(){return;}
+        p.seq+=1;publish(&p.dir,"request",&format!("{} ui_photo_draft\n",p.seq));
+        self.pending=Some(Pending{host_seq:0,peer_seq:p.seq,w:Workspace::Photo,op:"ui_photo_draft".into(),deadline:Instant::now()+Duration::from_secs(75),reply:None});
+        publish_observation(&self.dir,"ui-draft-status","pending\n");
     }
     fn ui_native_file(&mut self,op:FileOperation){
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()
@@ -878,7 +913,7 @@ impl eframe::App for Host{
         self.poll_pending();
         self.poll_attach();
         self.restore_step();self.observe_split_focus();
-        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;let mut file_confirm=None;let mut import_confirm=false;let mut os_dialog_open=false;let mut recover_photo=false;let mut recover_film=false;let mut recover_other=None;let mut recover_light=false;
+        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;let mut file_confirm=None;let mut import_confirm=false;let mut os_dialog_open=false;let mut recover_photo=false;let mut protect_draft=false;let mut recover_film=false;let mut recover_other=None;let mut recover_light=false;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
             ui.horizontal_wrapped(|ui|{
                 let mark=branding::logo(ui,20.,self.active().map_or(Mark::Full,Mark::Active));
@@ -997,10 +1032,15 @@ impl eframe::App for Host{
                         let r=ui.button(open_label);record(&mut layout,"ui_file_open",&r,ppp);
                         if r.clicked(){self.import_picker=false;self.file_picker=Some(FileOperation::ReopenSaved);self.file_name=if w==Workspace::Light{"catalog".into()}else{String::new()};self.focus_needed=true;}
                         if w==Workspace::Photo{
-                            if let Some((generation,_))=&self.photo_recovery{
+                            let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,egui::Button::new("Protect unsaved draft"));
+                            record(&mut layout,"ui_photo_draft",&r,ppp);
+                            if r.clicked(){protect_draft=true;}
+                            if let Some((generation,source))=&self.photo_recovery{
                                 if self.peers.iter().any(|p|p.w==w&&p.attempt.generation>*generation){
                                     let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,
-                                        egui::Button::new(if *generation==0{"Copy saved recovery from previous session".into()}else{format!("Copy saved recovery (attempt {generation})")}));
+                                        egui::Button::new(if source.parent().and_then(Path::file_name).and_then(|v|v.to_str()).is_some_and(|v|v.starts_with("qa-photo-draft-")){
+                                            format!("Copy protected draft (attempt {generation})")
+                                        }else if *generation==0{"Copy saved recovery from previous session".into()}else{format!("Copy saved recovery (attempt {generation})")}));
                                     record(&mut layout,"ui_recover_photo",&r,ppp);
                                     if r.clicked(){recover_photo=true;}
                                 }
@@ -1119,6 +1159,7 @@ impl eframe::App for Host{
         }
         if let Some(op)=file_confirm{self.sync_surfaces();self.ui_native_file(op);}
         if import_confirm{self.sync_surfaces();self.ui_import_photo();}
+        if protect_draft{self.sync_surfaces();self.ui_photo_draft();}
         if recover_photo{self.sync_surfaces();self.ui_recover_photo_copy();}
         if recover_film{self.sync_surfaces();self.ui_recover_film_copy();}
         if let Some(w)=recover_other{self.sync_surfaces();self.ui_recover_other_copy(w);}

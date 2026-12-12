@@ -58,6 +58,28 @@ impl NativeEditor for Editor{
         let after=self.pixels();assert_ne!(before,after);self.expected=Some(after);self.before=Some(before);
     }
     fn assert_edited(&mut self){assert_eq!(&self.pixels(),self.expected.as_ref().unwrap());assert_eq!(self.app.session.documents().len(),1);}
+    fn recovery_evidence(&mut self)->Vec<u8>{self.pixels()}
+    fn draft_copy(&mut self,path:&Path)->Result<(),FileFault>{
+        if self.app.session.documents().len()!=1||!NativeEditor::dirty(self){return Err(FileFault::Unsupported);}
+        let state=self.app.session.active().ok_or(FileFault::Native)?;
+        let id=state.doc.id;let prior=state.path.clone();let pixels=self.pixels();
+        let stage=path.with_extension("draft-stage");
+        std::fs::create_dir(&stage).map_err(|_|FileFault::Native)?;
+        let result=(||{
+            let source=stage.join("draft.pcraft");
+            self.app.session.execute("file.saveACopy",json!({"path":source.to_str().ok_or(FileFault::InvalidPath)?})).map_err(|_|FileFault::Native)?;
+            let selected=file_admission::SelectedFile::from_picker(Workspace::Photo,file_admission::PickPurpose::SaveNew,path.into()).map_err(|_|FileFault::InvalidPath)?;
+            match save_publication::publish_new(Workspace::Photo,selected,&source,128*1024*1024){
+                Ok(save_publication::Publication::Published(_))=>{},
+                _=>return Err(FileFault::Native),
+            }
+            let current=self.app.session.active().ok_or(FileFault::Native)?;
+            if current.doc.id!=id||current.path!=prior||!current.is_dirty()||self.pixels()!=pixels{return Err(FileFault::NotClean);}
+            Ok(())
+        })();
+        if let Err(e)=std::fs::remove_dir_all(&stage){eprintln!("private draft staging cleanup: {e}");}
+        result
+    }
     fn gesture(&mut self)->&'static str{
         let pixels=self.pixels();
         if self.before.as_ref()==Some(&pixels){"undo"}else if self.expected.as_ref()==Some(&pixels){"redo"}else{"other"}
