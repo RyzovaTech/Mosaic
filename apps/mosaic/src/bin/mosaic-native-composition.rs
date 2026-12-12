@@ -89,9 +89,12 @@ fn parse_request(s:&str)->(u64,&str){
     assert!(matches!(op,"state"|"edit"|"close"|"probe"|"finish"|"quit"|"crash"|"save_live"|"reopen_live"|"m1_edit"|"m1_save"|"m1_open"|"m1_finish"|"link_edit"|"link_reopen"|"recovery_edit"|"recovery_evidence"),"unknown fixture operation");
     (seq,op)
 }
+// Private opt-in policy: bounded attempts, no silent deletion of prior recovery.
+const AUTO_DRAFT_INTERVAL:Duration=Duration::from_secs(10);
+const AUTO_DRAFT_LIMIT:u8=3;
 struct Peer{
     w:Workspace,attempt:Attempt,dir:PathBuf,child:Child,slot:u32,xid:Option<u32>,id:Option<SurfaceId>,
-    started:Instant,ready:bool,seq:u64,mapped:bool,region:Option<Region>,activity:Option<(Activity,bool)>,startup_ms:Option<u128>,checkpoint:Option<PathBuf>,
+    started:Instant,ready:bool,seq:u64,mapped:bool,region:Option<Region>,activity:Option<(Activity,bool)>,startup_ms:Option<u128>,checkpoint:Option<PathBuf>,auto_due:Option<Instant>,auto_attempts:u8,
 }
 impl Drop for Peer{
     fn drop(&mut self){
@@ -214,7 +217,7 @@ impl Host{
             Ok(child)=>child,
             Err(err)=>{let _=self.conn.destroy_window(slot).and_then(|c|{let _=c.check();Ok(())});return Err(err.into());}
         };
-        Ok(Peer{w,attempt,dir,child,slot,xid:None,id:None,started:Instant::now(),ready:false,seq:0,mapped:false,region:None,activity:None,startup_ms:None,checkpoint:None})
+        Ok(Peer{w,attempt,dir,child,slot,xid:None,id:None,started:Instant::now(),ready:false,seq:0,mapped:false,region:None,activity:None,startup_ms:None,checkpoint:None,auto_due:None,auto_attempts:0})
     }
     // Called only after try_wait observed termination. Do not turn loss into clean close.
     fn lose(&mut self,i:usize,message:String){
@@ -249,7 +252,7 @@ impl Host{
         if let Some(q)=self.pending.take(){
             if q.w==p.w{
                 if matches!(q.op.as_str(),"ui_close"|"ui_close_document"){self.close_message="Editor lost during close; clean shutdown was not confirmed.".into();publish_observation(&self.dir,if q.op=="ui_close"{"ui-close-status"}else{"ui-document-close-status"},"lost\n");}
-                else if q.op=="ui_photo_draft"{publish_observation(&self.dir,"ui-draft-status","lost\n");}
+                else if matches!(q.op.as_str(),"ui_photo_draft"|"ui_auto_draft"){publish_observation(&self.dir,if q.op=="ui_auto_draft"{"ui-auto-draft-status"}else{"ui-draft-status"},"lost\n");}
                 else if matches!(q.op.as_str(),"ui_save_native"|"ui_reopen_native"){self.close_message="File operation outcome unknown; inspect retained files before retry.".into();publish_observation(&self.dir,"ui-file-status","lost\n");}
                 else{publish(&self.dir,"reply",&format!("{} lost\n",q.host_seq));}
             }
@@ -545,7 +548,7 @@ impl Host{
                 let fields:Vec<_>=reply.split_whitespace().collect();
                 assert_eq!(fields.len(),7,"native reply shape");
                 if fields[0].parse::<u64>().unwrap()==pending.peer_seq{
-                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","m1_edit"=>"m1_edited","m1_save"=>"m1_saved","m1_open"|"m1_finish"=>fields[1],"ui_close"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"));fields[1]},"ui_close_document"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_doc_closed"));fields[1]},"ui_save_native"|"ui_reopen_native"=>{assert!(matches!(fields[1],"ui_file_saved"|"ui_file_copied"|"ui_file_flushed"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"));fields[1]},"ui_photo_draft"=>{assert!(matches!(fields[1],"ui_draft_copied"|"ui_draft_refused"));fields[1]},"probe"=>fields[1],"recovery_edit"=>"recovery_edited","recovery_evidence"=>"recovery_observed","link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>{assert!(matches!(fields[1],"link_applied"|"link_refused"));fields[1]},"link_reopen"=>"link_reopened",_=>unreachable!()};
+                    let expected=match pending.op.as_str(){"state"=>"state","edit"=>"edited","close"=>"refused","finish"=>"saved","save_live"=>"live_saved","reopen_live"=>"live_reopened","m1_edit"=>"m1_edited","m1_save"=>"m1_saved","m1_open"|"m1_finish"=>fields[1],"ui_close"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"));fields[1]},"ui_close_document"=>{assert!(matches!(fields[1],"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_doc_closed"));fields[1]},"ui_save_native"|"ui_reopen_native"=>{assert!(matches!(fields[1],"ui_file_saved"|"ui_file_copied"|"ui_file_flushed"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"));fields[1]},"ui_photo_draft"|"ui_auto_draft"=>{assert!(matches!(fields[1],"ui_draft_copied"|"ui_draft_refused"));fields[1]},"probe"=>fields[1],"recovery_edit"=>"recovery_edited","recovery_evidence"=>"recovery_observed","link_edit"=>"link_edited","link_publish_1"|"link_publish_2"=>"link_published","link_apply_1"|"link_apply_2"=>{assert!(matches!(fields[1],"link_applied"|"link_refused"));fields[1]},"link_reopen"=>"link_reopened",_=>unreachable!()};
                     assert_eq!(fields[1],expected);
                     assert!(matches!(fields[1],"state"|"edited"|"refused"|"saved"|"undo"|"redo"|"other"|"unsupported"|"live_saved"|"live_reopened"|"m1_edited"|"m1_saved"|"m1_opened"|"m1_closed"|"m1_dirty"|"m1_order"|"ui_dirty"|"ui_documents"|"ui_unknown"|"ui_closed"|"ui_doc_closed"|"ui_file_saved"|"ui_file_copied"|"ui_file_flushed"|"ui_file_opened"|"ui_file_dirty"|"ui_file_exists"|"ui_file_invalid"|"ui_file_failed"|"ui_draft_copied"|"ui_draft_refused"|"recovery_edited"|"recovery_observed"|"link_edited"|"link_published"|"link_applied"|"link_refused"|"link_reopened"));
                     for field in &fields[2..]{let _:u64=field.parse().unwrap();}
@@ -602,7 +605,8 @@ impl Host{
                         self.close_message=message.into();self.focus_needed=true;
                         publish_observation(&self.dir,"ui-document-close-status",&format!("{label}\n"));
                     },
-                    "ui_photo_draft"=>{
+                    "ui_photo_draft"|"ui_auto_draft"=>{
+                        let automatic=pending.op=="ui_auto_draft";
                         let label=if reply.starts_with("ui_draft_copied "){
                             let result=(||->std::io::Result<PathBuf>{
                                 let (kind,suffix)=match pending.w{Workspace::Photo=>("photo","pcraft"),Workspace::Pdf=>("pdfcraft","pdf"),Workspace::Design=>("designcraft","designcraft"),Workspace::Vector=>("vectorcraft","vectorcraft"),Workspace::Film=>("film","fcproj"),Workspace::Effects=>("effectcraft","ecproj"),Workspace::Light=>("lightcraft","catalog")};
@@ -627,8 +631,8 @@ impl Host{
                         }else{"refused"};
                         self.close_message=if pending.w==Workspace::Light{format!("Catalog journal checkpoint: {label}. Native journal flush, not a document draft.")}
                         else{format!("{} draft: {label}. This is not a normal Save; unsaved changes remain dirty.",pending.w.name())};
-                        self.focus_needed=true;
-                        publish_observation(&self.dir,"ui-draft-status",&format!("{label}\n"));
+                        if !automatic{self.focus_needed=true;}
+                        publish_observation(&self.dir,if automatic{"ui-auto-draft-status"}else{"ui-draft-status"},&format!("{label}\n"));
                     },
                     "ui_save_native"|"ui_reopen_native"=>{
                         let label=match reply.split_whitespace().next().unwrap_or(""){
@@ -845,16 +849,32 @@ impl Host{
         self.focus_needed=true;
         publish_observation(&self.dir,&format!("ui-{}-recovery-status",slug(w)),&format!("{label}\n"));
     }
-    fn ui_photo_draft(&mut self){
+    fn ui_photo_draft(&mut self){self.request_draft(false);}
+    fn request_draft(&mut self,automatic:bool){
         let Some(w)=self.active()else{return;};
         if !self.dir.join("qa-preview").is_file()||!matches!(w,Workspace::Photo|Workspace::Pdf|Workspace::Design|Workspace::Vector|Workspace::Film|Workspace::Effects|Workspace::Light)||self.pending.is_some()
             ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some()
             ||self.file_picker.is_some()||self.import_picker||self.os_dialog.is_some(){return;}
         let Some(p)=self.peers.iter_mut().find(|p|p.w==w&&p.ready)else{return;};
         if self.surfaces.accepts_input(p.id.unwrap()).is_err(){return;}
+        if automatic{
+            if p.auto_attempts>=AUTO_DRAFT_LIMIT||!p.auto_due.is_some_and(|due|Instant::now()>=due){return;}
+            p.auto_attempts+=1;
+            p.auto_due=(p.auto_attempts<AUTO_DRAFT_LIMIT).then(||Instant::now()+AUTO_DRAFT_INTERVAL);
+        }
         p.seq+=1;publish(&p.dir,"request",&format!("{} ui_photo_draft\n",p.seq));
-        self.pending=Some(Pending{host_seq:0,peer_seq:p.seq,w,op:"ui_photo_draft".into(),deadline:Instant::now()+Duration::from_secs(75),reply:None});
-        publish_observation(&self.dir,"ui-draft-status","pending\n");
+        self.pending=Some(Pending{host_seq:0,peer_seq:p.seq,w,op:if automatic{"ui_auto_draft"}else{"ui_photo_draft"}.into(),deadline:Instant::now()+Duration::from_secs(75),reply:None});
+        publish_observation(&self.dir,if automatic{"ui-auto-draft-status"}else{"ui-draft-status"},"pending\n");
+    }
+    fn toggle_auto_draft(&mut self){
+        if !self.dir.join("qa-preview").is_file()||self.pending.is_some(){return;}
+        let Some(w)=self.active()else{return;};
+        let Some(p)=self.peers.iter_mut().find(|p|p.w==w&&p.ready)else{return;};
+        if p.auto_due.is_some(){p.auto_due=None;publish_observation(&self.dir,"ui-auto-draft-status","off\n");}
+        else if p.auto_attempts<AUTO_DRAFT_LIMIT{
+            p.auto_due=Some(Instant::now()+AUTO_DRAFT_INTERVAL);
+            publish_observation(&self.dir,"ui-auto-draft-status","armed\n");
+        }
     }
     fn ui_native_file(&mut self,op:FileOperation){
         if !self.dir.join("qa-preview").is_file()||self.pending.is_some()
@@ -920,7 +940,7 @@ impl eframe::App for Host{
         self.poll_pending();
         self.poll_attach();
         self.restore_step();self.observe_split_focus();
-        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;let mut file_confirm=None;let mut import_confirm=false;let mut os_dialog_open=false;let mut recover_photo=false;let mut protect_draft=false;let mut recover_film=false;let mut recover_other=None;let mut recover_light=false;
+        let ppp=ctx.pixels_per_point();let mut layout=String::new();let mut page=None;let mut open=None;let mut chrome_publish=None;let mut shelf_command=None;let mut close_workspace=false;let mut close_document=false;let mut exit_preview=false;let mut file_confirm=None;let mut import_confirm=false;let mut os_dialog_open=false;let mut recover_photo=false;let mut protect_draft=false;let mut toggle_auto_draft=false;let mut recover_film=false;let mut recover_other=None;let mut recover_light=false;
         egui::TopBottomPanel::top("mosaic_native_tabs").show(ctx,|ui|{
             ui.horizontal_wrapped(|ui|{
                 let mark=branding::logo(ui,20.,self.active().map_or(Mark::Full,Mark::Active));
@@ -1042,6 +1062,12 @@ impl eframe::App for Host{
                             let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,egui::Button::new(if w==Workspace::Light{"Protect catalog journal"}else{"Protect unsaved draft"}));
                             record(&mut layout,"ui_photo_draft",&r,ppp);
                             if r.clicked(){protect_draft=true;}
+                            if let Some(p)=self.peers.iter().find(|p|p.w==w&&p.ready){
+                                let label=if p.auto_attempts>=AUTO_DRAFT_LIMIT{"Auto protection: limit reached"}else if p.auto_due.is_some(){"Auto protection: on"}else{"Auto protection: off"};
+                                let r=ui.add_enabled(p.auto_attempts<AUTO_DRAFT_LIMIT&&self.file_picker.is_none()&&!self.import_picker,egui::Button::new(label));
+                                record(&mut layout,"ui_auto_draft",&r,ppp);
+                                if r.clicked(){toggle_auto_draft=true;}
+                            }
                         }
                         if w==Workspace::Photo{
                             if let Some((generation,source))=&self.photo_recovery{
@@ -1170,6 +1196,7 @@ impl eframe::App for Host{
         if let Some(op)=file_confirm{self.sync_surfaces();self.ui_native_file(op);}
         if import_confirm{self.sync_surfaces();self.ui_import_photo();}
         if protect_draft{self.sync_surfaces();self.ui_photo_draft();}
+        if toggle_auto_draft{self.toggle_auto_draft();}
         if recover_photo{self.sync_surfaces();self.ui_recover_photo_copy();}
         if recover_film{self.sync_surfaces();self.ui_recover_film_copy();}
         if let Some(w)=recover_other{self.sync_surfaces();self.ui_recover_other_copy(w);}
@@ -1566,6 +1593,11 @@ impl eframe::App for Host{
         }
         self.link_step();
         if os_dialog_open{self.start_os_photo_dialog();}
+        // Do not compete with host requests, file operations, modal surfaces,
+        // links or split-view input. The existing native peer validates state.
+        if self.pending.is_none()&&!close_workspace&&!close_document&&!exit_preview&&self.link.is_none()&&self.about.is_none(){
+            self.request_draft(true);
+        }
         let urgent=self.pending.is_some()||self.restore_running||self.focus_needed||
             self.peers.iter().any(|p|!p.ready)||self.split.is_some()||self.chooser||
             self.navigator.is_some()||self.shelf_open||self.output_open||
