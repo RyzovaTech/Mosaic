@@ -50,6 +50,20 @@ impl NativeEditor for Editor{
         assert!(image["dataBase64"].as_str().is_some_and(|s|!s.is_empty()));
         image.to_string().into_bytes()
     }
+    fn draft_copy(&mut self,_:&Context,path:&Path)->Result<(),FileFault>{
+        if self.0.session.documents().len()!=1||!NativeEditor::dirty(self){return Err(FileFault::Unsupported);}
+        let evidence=self.recovery_evidence();
+        let s=&mut self.0.session;
+        let doc=s.doc().map_err(|_|FileFault::Native)?;
+        let uid=doc.uid;let prior=doc.path.clone();let active=s.active_index();
+        write_native(s,path,vectorcraft_engine::cmd::fileio::SaveMode::Copy).map_err(|_|FileFault::Native)?;
+        let doc=s.doc().map_err(|_|FileFault::Native)?;
+        if doc.uid!=uid||doc.path!=prior||!doc.is_dirty()||s.active_index()!=active||s.documents().len()!=1{
+            return Err(FileFault::NotClean);
+        }
+        if self.recovery_evidence()!=evidence{return Err(FileFault::NotClean);}
+        Ok(())
+    }
     fn gesture(&mut self)->&'static str{
         let Some(expected)=self.1.as_ref()else{return "unsupported";};
         match self.0.session.execute("document.serialize",&json!({"format":"png","scale":0.25})){
@@ -123,9 +137,13 @@ impl LiveNativeDocument for Editor{
 }
 
 fn save_native(s:&mut vectorcraft_engine::Session,path:&Path)->vectorcraft_engine::Result<()>{
-    use vectorcraft_engine::{EngineError,cmd::fileio::{save_plan,save_job,SaveMode}};
+    write_native(s,path,vectorcraft_engine::cmd::fileio::SaveMode::SaveAs)
+}
+
+fn write_native(s:&mut vectorcraft_engine::Session,path:&Path,mode:vectorcraft_engine::cmd::fileio::SaveMode)->vectorcraft_engine::Result<()>{
+    use vectorcraft_engine::{EngineError,cmd::fileio::{save_plan,save_job}};
     let name=path.to_str().ok_or_else(||EngineError::Other("invalid native path".into()))?;
-    let plan=save_plan(s,SaveMode::SaveAs,&json!({"path":name,"format":"vectorcraft"}))?;
+    let plan=save_plan(s,mode,&json!({"path":name,"format":"vectorcraft"}))?;
     let uid=s.doc()?.uid;let job=save_job(s,plan)?;
     // Refuse companion-file output before writing ANY bytes. The native
     // writer calculates filenames relative to the real destination.
