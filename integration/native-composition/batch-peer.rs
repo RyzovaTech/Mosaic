@@ -76,7 +76,7 @@ trait NativeEditor: Sized {
     // Independent observation of actual live native content; never use the
     // freshly edited peer's expected-value cache as a recovery oracle.
     fn recovery_evidence(&mut self)->Vec<u8>{panic!("unsupported recovery evidence")}
-    fn draft_copy(&mut self,_:&Path)->Result<(),FileFault>{Err(FileFault::Unsupported)}
+    fn draft_copy(&mut self,_:&Context,_:&Path)->Result<(),FileFault>{Err(FileFault::Unsupported)}
     fn verify_fixture(&mut self,ctx:&Context,dir:&Path);
     fn close_restored(&mut self){panic!("not a restart fixture");}
     fn live_file(&mut self,_:FileOperation,_:&Path)->Result<(),FileFault>{Err(FileFault::Unsupported)}
@@ -203,11 +203,12 @@ impl Peer {
                 }else{"ui_unknown"}
             },
             "ui_photo_draft"=>{
-                assert!(Editor::WORKSPACE==Workspace::Photo&&self.dir.parent().unwrap().join("qa-preview").is_file(),"private Photo draft only");
+                assert!(matches!(Editor::WORKSPACE,Workspace::Photo|Workspace::Pdf|Workspace::Design)&&self.dir.parent().unwrap().join("qa-preview").is_file(),"private native draft only");
                 if !self.editor.preview_file_ready()||!NativeEditor::dirty(&self.editor){"ui_draft_refused"}
                 else{
-                    let path=self.dir.join(format!("draft-{seq}.pcraft"));
-                    match self.editor.draft_copy(&path){
+                    let suffix=match Editor::WORKSPACE{Workspace::Photo=>"pcraft",Workspace::Pdf=>"pdf",Workspace::Design=>"designcraft",_=>unreachable!()};
+                    let path=self.dir.join(format!("draft-{seq}.{suffix}"));
+                    match self.editor.draft_copy(ctx,&path){
                         Ok(()) if NativeEditor::dirty(&self.editor)=>"ui_draft_copied",
                         _=>"ui_draft_refused",
                     }
