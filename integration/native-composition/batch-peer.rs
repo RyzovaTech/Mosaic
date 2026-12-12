@@ -76,6 +76,7 @@ trait NativeEditor: Sized {
     // Independent observation of actual live native content; never use the
     // freshly edited peer's expected-value cache as a recovery oracle.
     fn recovery_evidence(&mut self)->Vec<u8>{panic!("unsupported recovery evidence")}
+    fn draft_copy(&mut self,_:&Path)->Result<(),FileFault>{Err(FileFault::Unsupported)}
     fn verify_fixture(&mut self,ctx:&Context,dir:&Path);
     fn close_restored(&mut self){panic!("not a restart fixture");}
     fn live_file(&mut self,_:FileOperation,_:&Path)->Result<(),FileFault>{Err(FileFault::Unsupported)}
@@ -201,6 +202,17 @@ impl Peer {
                     }else{"ui_unknown"}
                 }else{"ui_unknown"}
             },
+            "ui_photo_draft"=>{
+                assert!(Editor::WORKSPACE==Workspace::Photo&&self.dir.parent().unwrap().join("qa-preview").is_file(),"private Photo draft only");
+                if !self.editor.preview_file_ready()||!NativeEditor::dirty(&self.editor){"ui_draft_refused"}
+                else{
+                    let path=self.dir.join(format!("draft-{seq}.pcraft"));
+                    match self.editor.draft_copy(&path){
+                        Ok(()) if NativeEditor::dirty(&self.editor)=>"ui_draft_copied",
+                        _=>"ui_draft_refused",
+                    }
+                }
+            },
             "ui_save_native"|"ui_reopen_native"=>{
                 assert!(self.dir.parent().unwrap().join("qa-preview").is_file() ,"private supported native picker only");
                 let selection=self.dir.join("ui-file-selection");
@@ -230,7 +242,7 @@ impl Peer {
             "probe"=>self.editor.gesture(),
             "recovery_evidence"=>{
                 let root=self.dir.parent().unwrap();
-                assert!(matches!(Editor::WORKSPACE,Workspace::Vector|Workspace::Effects|Workspace::Design|Workspace::Pdf|Workspace::Light)
+                assert!(matches!(Editor::WORKSPACE,Workspace::Photo|Workspace::Vector|Workspace::Effects|Workspace::Design|Workspace::Pdf|Workspace::Light)
                     &&root.join("qa-preview").is_file()&&root.join("qa-lifecycle-fixture").is_file(),
                     "private native recovery evidence only");
                 let evidence=self.editor.recovery_evidence();

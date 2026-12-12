@@ -202,3 +202,8 @@ for engine in vectorcraft effectcraft designcraft pdfcraft lightcraft; do
   timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-recovery-$engine" --qa-package "$scratch/qa-install" --qa-commit "$commit" --remaining-recovery "$engine" 2>&1 | tee "$scratch/qa-recovery-$engine.log"
   grep -Fx "MOSAIC_M13D_SAVED_RECOVERY_PASS $engine" "$scratch/qa-recovery-$engine.log"
 done
+
+# D.5.1 explicit unsaved Photo draft protection, real dirty peer crash.
+mkdir -m 700 "$scratch/qa-photo-draft"
+timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-photo-draft" --qa-package "$scratch/qa-install" --qa-commit "$commit" --photo-draft 2>&1 | tee "$scratch/qa-photo-draft.log"
+grep -Fx MOSAIC_M13D_EXPLICIT_UNSAVED_PHOTO_DRAFT_PASS "$scratch/qa-photo-draft.log"
