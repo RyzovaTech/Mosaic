@@ -55,6 +55,12 @@ impl NativeEditor for Editor{
         let (i,id)=self.0.active_ids().unwrap();assert_eq!(self.0.session.get(id).unwrap().info.pages[0].rotation,90);
         self.0.close_tab(i);
     }
+    fn recovery_evidence(&mut self)->Vec<u8>{
+        let (_,id)=self.0.active_ids().unwrap();
+        let doc=self.0.session.get(id).unwrap();
+        assert!(!doc.info.pages.is_empty());
+        doc.info.pages.iter().map(|page|format!("{}\n",page.rotation)).collect::<Vec<_>>().concat().into_bytes()
+    }
     fn gesture(&mut self)->&'static str{
         match self.0.active_ids().and_then(|(_,id)|self.0.session.get(id)){
             Some(doc) if doc.info.pages.first().is_some_and(|p|p.rotation==90)=>"redo",_=>"other",

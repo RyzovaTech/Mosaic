@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real Rust Mosaic shell on an isolated Xvfb display."""
-import argparse,os,pathlib,signal,subprocess,time
+import argparse,hashlib,os,pathlib,signal,subprocess,time
 from menu_locator import snapshot_words,snapshot_dialog_words
 from Xlib import X,XK,display
 from Xlib.ext import xtest
@@ -279,8 +279,19 @@ def main():
             name=args.remaining_recovery
             require(status()==("home",{}),"fresh installed recovery session")
             (base/"qa-lifecycle-fixture").write_text("synthetic native recovery only\n")
+            def evidence(directory):
+                response=ask("recovery_evidence")
+                require(response[0]=="recovery_observed","actual native observation "+name)
+                ticket=(directory/"recovery-evidence").read_text().strip()
+                require(ticket.isdecimal(),"sequence-bound native evidence")
+                result=(directory/("recovery-evidence-"+ticket+".bin")).read_bytes()
+                require(0<len(result)<=4*1024*1024,"bounded native evidence")
+                return result
+            def equal_evidence(actual,expected,label):
+                require(actual==expected,f"{label}: actual={hashlib.sha256(actual).hexdigest()} ({len(actual)} bytes), expected={hashlib.sha256(expected).hexdigest()} ({len(expected)} bytes)")
             open_editor(name)
             require(ask("m1_edit")[0]=="m1_edited" and ask("probe")[0]=="redo","actual native edited content "+name)
+            source_evidence=evidence(base/name)
             click("ui_file_save");click("ui_file_confirm")
             light=name=="lightcraft";design=name=="designcraft"
             wait(lambda:read("ui-file-status")==("flushed\n" if light else "copied\n" if design else "saved\n"),"native publication "+name)
@@ -297,6 +308,7 @@ def main():
                 require(ask("state")[-2]=="1","Design copy does not acknowledge original save")
             else:
                 require(ask("state")[-2]=="0","native clean save "+name)
+            equal_evidence(evidence(base/name),source_evidence,"native content retained after publication "+name)
             require(ask("crash")==["lost"],"actual peer loss "+name)
             wait(lambda:layout_position("retry") is not None,"retry after loss "+name)
             key="ui-"+name+"-recovery-status"
@@ -307,7 +319,8 @@ def main():
                 wait(lambda:status()[1].get(name,(0,0,0))[2]==1,"native recovered catalog peer",seconds=110)
                 fresh=base/(name+"-2")
                 require(read("directory-"+name)==name+"-2" and (fresh/"recovered-catalog").is_file(),"explicit new catalog recovery")
-                require(ask("probe")[0]=="redo" and ask("state")[-2]=="0","native restored catalog exposure")
+                equal_evidence(evidence(fresh),source_evidence,"actual recovered catalog photo IDs and exposures")
+                require(ask("state")[-2]=="0","native restored catalog clean")
                 require((fresh/"catalog/catalog.lock.owner").is_file(),"new catalog has its own native lock")
                 click("ui_close_workspace")
                 wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","recovered catalog close")
@@ -325,24 +338,32 @@ def main():
                 require(ask("m1_edit")[0]=="m1_edited" and ask("probe")[0]=="redo","fresh native content "+name)
                 xid=status()[1][name][0]
                 before=read(name+"-2/native-tabs")
+                fresh_evidence=evidence(fresh)
                 click("ui_recover_other")
                 wait(lambda:read(key)=="copied\n","explicit recovery copy "+name)
                 require(recovered.read_bytes()==payload and recovered.stat().st_ino!=checkpoint.stat().st_ino,"recovered copy exact bytes")
                 require(ask("probe")[0]=="redo" and ask("state")[-2]=="1" and read(name+"-2/native-tabs")==before,"dirty current native content preserved")
+                equal_evidence(evidence(fresh),fresh_evidence,"copy retains fresh native content "+name)
                 click("ui_recover_other")
                 wait(lambda:read(key)=="exists\n","recovery collision refused")
                 require(recovered.read_bytes()==payload,"no overwrite")
                 click("ui_file_open");click("ui_file_choice_"+recovered.name);click("ui_file_confirm")
                 wait(lambda:read("ui-file-status")=="dirty\n","dirty recovery reopen refused")
                 require(ask("probe")[0]=="redo","dirty refusal preserves content")
+                equal_evidence(evidence(fresh),fresh_evidence,"dirty refusal retains fresh native content "+name)
                 if design:
                     require(ask("m1_save")[0]=="m1_saved" and ask("state")[-2]=="0","separate Design fixture-only original save")
                 else:
                     click("ui_file_save");click("ui_file_confirm")
                     wait(lambda:read("ui-file-status")=="saved\n","separate fresh save")
+                equal_evidence(evidence(fresh),fresh_evidence,"separate fresh save preserves native content "+name)
                 click("ui_file_open");click("ui_file_choice_"+recovered.name);click("ui_file_confirm")
                 wait(lambda:read("ui-file-status")=="opened\n","actual native recovery reopen "+name)
-                require(ask("probe")[0]=="redo" and ask("state")[-2]=="0" and status()[1][name][0]==xid,"native recovered content and clean state "+name)
+                equal_evidence(evidence(fresh),source_evidence,"actual recovered original native content "+name)
+                require(ask("state")[-2]=="0","native recovered clean state "+name)
+                require(status()[1][name][0]==xid,"same fresh native peer "+name)
+                if name!="effectcraft":
+                    wait(lambda:read(name+"-2/native-tabs").strip()!=before.strip(),"replacement native identity "+name)
                 if name!="effectcraft":
                     click("ui_close_document")
                     wait(lambda:read("ui-document-close-status")=="closed\n","recovered document close")
