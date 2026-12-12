@@ -603,7 +603,7 @@ impl Host{
                     "ui_photo_draft"=>{
                         let label=if reply.starts_with("ui_draft_copied "){
                             let result=(||->std::io::Result<PathBuf>{
-                                let (kind,suffix)=match pending.w{Workspace::Photo=>("photo","pcraft"),Workspace::Pdf=>("pdfcraft","pdf"),Workspace::Design=>("designcraft","designcraft"),_=>return Err(std::io::Error::other("unsupported draft workspace"))};
+                                let (kind,suffix)=match pending.w{Workspace::Photo=>("photo","pcraft"),Workspace::Pdf=>("pdfcraft","pdf"),Workspace::Design=>("designcraft","designcraft"),Workspace::Vector=>("vectorcraft","vectorcraft"),_=>return Err(std::io::Error::other("unsupported draft workspace"))};
                                 let name=format!("draft-{}.{suffix}",pending.peer_seq);
                                 let folder=self.dir.join(format!("qa-{kind}-draft-{}-{}",p.attempt.generation,pending.peer_seq));
                                 let mut builder=fs::DirBuilder::new();
@@ -842,7 +842,7 @@ impl Host{
     }
     fn ui_photo_draft(&mut self){
         let Some(w)=self.active()else{return;};
-        if !self.dir.join("qa-preview").is_file()||!matches!(w,Workspace::Photo|Workspace::Pdf|Workspace::Design)||self.pending.is_some()
+        if !self.dir.join("qa-preview").is_file()||!matches!(w,Workspace::Photo|Workspace::Pdf|Workspace::Design|Workspace::Vector)||self.pending.is_some()
             ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some()
             ||self.file_picker.is_some()||self.import_picker||self.os_dialog.is_some(){return;}
         let Some(p)=self.peers.iter_mut().find(|p|p.w==w&&p.ready)else{return;};
@@ -1033,7 +1033,7 @@ impl eframe::App for Host{
                         let open_label=if w==Workspace::Light{"Reopen current catalog…".into()}else{format!("Reopen {} file…",w.name())};
                         let r=ui.button(open_label);record(&mut layout,"ui_file_open",&r,ppp);
                         if r.clicked(){self.import_picker=false;self.file_picker=Some(FileOperation::ReopenSaved);self.file_name=if w==Workspace::Light{"catalog".into()}else{String::new()};self.focus_needed=true;}
-                        if matches!(w,Workspace::Photo|Workspace::Pdf|Workspace::Design){
+                        if matches!(w,Workspace::Photo|Workspace::Pdf|Workspace::Design|Workspace::Vector){
                             let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,egui::Button::new("Protect unsaved draft"));
                             record(&mut layout,"ui_photo_draft",&r,ppp);
                             if r.clicked(){protect_draft=true;}

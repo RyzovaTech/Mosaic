@@ -34,7 +34,7 @@ def main():
     parser.add_argument("--host-crash-source",action="store_true")
     parser.add_argument("--host-crash-recover",type=pathlib.Path)
     args=parser.parse_args()
-    require(not args.draft_recovery or args.remaining_recovery in ("designcraft","pdfcraft"),"draft mode requires Design or PDF recovery")
+    require(not args.draft_recovery or args.remaining_recovery in ("designcraft","pdfcraft","vectorcraft"),"draft mode requires Design, PDF or Vector recovery")
     require(sum((args.host_crash_source,bool(args.host_crash_recover),args.film_recovery,bool(args.remaining_recovery),args.photo_draft))<=1,"conflicting recovery modes")
     require(not (args.host_crash_source or args.host_crash_recover or args.film_recovery or args.remaining_recovery or args.photo_draft) or args.qa_package is not None,"installed recovery mode required")
     require(sum((args.chooser_only,args.menu_preflight,args.restart_only,args.lifecycle_only,args.auto_restore,args.live_files_only,args.m1_only,args.link_only,args.qa_package is not None))<=1,"conflicting test modes")
