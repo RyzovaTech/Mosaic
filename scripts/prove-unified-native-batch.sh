@@ -207,3 +207,10 @@ done
 mkdir -m 700 "$scratch/qa-photo-draft"
 timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-photo-draft" --qa-package "$scratch/qa-install" --qa-commit "$commit" --photo-draft 2>&1 | tee "$scratch/qa-photo-draft.log"
 grep -Fx MOSAIC_M13D_EXPLICIT_UNSAVED_PHOTO_DRAFT_PASS "$scratch/qa-photo-draft.log"
+
+# D.5.2: native dirty draft recovery, separately from normal saved gates.
+for engine in designcraft pdfcraft; do
+  mkdir -m 700 "$scratch/qa-draft-$engine"
+  timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-draft-$engine" --qa-package "$scratch/qa-install" --qa-commit "$commit" --remaining-recovery "$engine" --draft-recovery 2>&1 | tee "$scratch/qa-draft-$engine.log"
+  grep -Fx "MOSAIC_M13D_UNSAVED_DRAFT_PASS $engine" "$scratch/qa-draft-$engine.log"
+done

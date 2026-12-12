@@ -603,24 +603,25 @@ impl Host{
                     "ui_photo_draft"=>{
                         let label=if reply.starts_with("ui_draft_copied "){
                             let result=(||->std::io::Result<PathBuf>{
-                                let name=format!("draft-{}.pcraft",pending.peer_seq);
-                                let folder=self.dir.join(format!("qa-photo-draft-{}-{}",p.attempt.generation,pending.peer_seq));
+                                let (kind,suffix)=match pending.w{Workspace::Photo=>("photo","pcraft"),Workspace::Pdf=>("pdfcraft","pdf"),Workspace::Design=>("designcraft","designcraft"),_=>return Err(std::io::Error::other("unsupported draft workspace"))};
+                                let name=format!("draft-{}.{suffix}",pending.peer_seq);
+                                let folder=self.dir.join(format!("qa-{kind}-draft-{}-{}",p.attempt.generation,pending.peer_seq));
                                 let mut builder=fs::DirBuilder::new();
                                 #[cfg(unix)]{
                                     use std::os::unix::fs::DirBuilderExt;builder.mode(0o700);
                                 }
                                 builder.create(&folder)?;
-                                let copy=copy_preview_native(Workspace::Photo,&p.dir,&folder,&name,&name,128*1024*1024)?;
+                                let copy=copy_preview_native(pending.w,&p.dir,&folder,&name,&name,128*1024*1024)?;
                                 fs::File::open(&folder)?.sync_all()?;
                                 fs::File::open(&self.dir)?.sync_all()?;
                                 Ok(copy)
                             })();
                             match result{
                                 Ok(copy)=>{p.checkpoint=Some(copy);"protected"},
-                                Err(err)=>{eprintln!("Photo draft checkpoint not confirmed: {err}");"failed"},
+                                Err(err)=>{eprintln!("{} draft checkpoint not confirmed: {err}",pending.w.name());"failed"},
                             }
                         }else{"refused"};
-                        self.close_message=format!("Photo draft: {label}. This is not a normal Save; unsaved changes remain dirty.");
+                        self.close_message=format!("{} draft: {label}. This is not a normal Save; unsaved changes remain dirty.",pending.w.name());
                         self.focus_needed=true;
                         publish_observation(&self.dir,"ui-draft-status",&format!("{label}\n"));
                     },
@@ -840,13 +841,14 @@ impl Host{
         publish_observation(&self.dir,&format!("ui-{}-recovery-status",slug(w)),&format!("{label}\n"));
     }
     fn ui_photo_draft(&mut self){
-        if !self.dir.join("qa-preview").is_file()||self.active()!=Some(Workspace::Photo)||self.pending.is_some()
+        let Some(w)=self.active()else{return;};
+        if !self.dir.join("qa-preview").is_file()||!matches!(w,Workspace::Photo|Workspace::Pdf|Workspace::Design)||self.pending.is_some()
             ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some()
             ||self.file_picker.is_some()||self.import_picker||self.os_dialog.is_some(){return;}
-        let Some(p)=self.peers.iter_mut().find(|p|p.w==Workspace::Photo&&p.ready)else{return;};
+        let Some(p)=self.peers.iter_mut().find(|p|p.w==w&&p.ready)else{return;};
         if self.surfaces.accepts_input(p.id.unwrap()).is_err(){return;}
         p.seq+=1;publish(&p.dir,"request",&format!("{} ui_photo_draft\n",p.seq));
-        self.pending=Some(Pending{host_seq:0,peer_seq:p.seq,w:Workspace::Photo,op:"ui_photo_draft".into(),deadline:Instant::now()+Duration::from_secs(75),reply:None});
+        self.pending=Some(Pending{host_seq:0,peer_seq:p.seq,w,op:"ui_photo_draft".into(),deadline:Instant::now()+Duration::from_secs(75),reply:None});
         publish_observation(&self.dir,"ui-draft-status","pending\n");
     }
     fn ui_native_file(&mut self,op:FileOperation){
@@ -1031,10 +1033,12 @@ impl eframe::App for Host{
                         let open_label=if w==Workspace::Light{"Reopen current catalog…".into()}else{format!("Reopen {} file…",w.name())};
                         let r=ui.button(open_label);record(&mut layout,"ui_file_open",&r,ppp);
                         if r.clicked(){self.import_picker=false;self.file_picker=Some(FileOperation::ReopenSaved);self.file_name=if w==Workspace::Light{"catalog".into()}else{String::new()};self.focus_needed=true;}
-                        if w==Workspace::Photo{
+                        if matches!(w,Workspace::Photo|Workspace::Pdf|Workspace::Design){
                             let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,egui::Button::new("Protect unsaved draft"));
                             record(&mut layout,"ui_photo_draft",&r,ppp);
                             if r.clicked(){protect_draft=true;}
+                        }
+                        if w==Workspace::Photo{
                             if let Some((generation,source))=&self.photo_recovery{
                                 if self.peers.iter().any(|p|p.w==w&&p.attempt.generation>*generation){
                                     let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,
@@ -1057,10 +1061,11 @@ impl eframe::App for Host{
                             }
                         }
                         if matches!(w,Workspace::Vector|Workspace::Effects|Workspace::Design|Workspace::Pdf){
-                            if let Some((_,generation,_))=self.other_recovery.iter().find(|(kind,_,_)|*kind==w){
+                            if let Some((_,generation,source))=self.other_recovery.iter().find(|(kind,_,_)|*kind==w){
                                 if self.peers.iter().any(|p|p.w==w&&p.attempt.generation>*generation){
+                                    let is_draft=source.parent().and_then(Path::file_name).and_then(|v|v.to_str()).is_some_and(|v|v.starts_with(&format!("qa-{}-draft-",slug(w))));
                                     let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,
-                                        egui::Button::new(format!("Copy saved {} recovery",w.name())));
+                                        egui::Button::new(if is_draft{format!("Copy protected {} draft",w.name())}else{format!("Copy saved {} recovery",w.name())}));
                                     record(&mut layout,"ui_recover_other",&r,ppp);
                                     if r.clicked(){recover_other=Some(w);}
                                 }

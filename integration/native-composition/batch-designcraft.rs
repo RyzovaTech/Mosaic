@@ -48,6 +48,15 @@ impl NativeEditor for Editor{
             Ok(info) if &info["stories"]==expected=>"redo",_=>"other",
         }
     }
+    fn draft_copy(&mut self,c:&Context,path:&Path)->Result<(),FileFault>{
+        if !NativeEditor::dirty(self)||self.0.session.documents().len()!=1{return Err(FileFault::Unsupported);}
+        let evidence=self.recovery_evidence();
+        // This existing self-contained native Save Copy adapter preserves the
+        // original UID/path/dirty state and never acknowledges a normal save.
+        self.preview_file(c,FileOperation::SaveNew,path)?;
+        if !NativeEditor::dirty(self)||self.recovery_evidence()!=evidence{return Err(FileFault::NotClean);}
+        Ok(())
+    }
     fn preview_file(&mut self,_:&Context,op:FileOperation,path:&Path)->Result<(),FileFault>{
         let s=&mut self.0.session;
         if s.documents().len()!=1{return Err(FileFault::Unsupported);}
