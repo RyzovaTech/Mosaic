@@ -73,6 +73,9 @@ trait NativeEditor: Sized {
     fn edit(&mut self){panic!("not a staged edit fixture");}
     fn assert_edited(&mut self){panic!("not a staged edit fixture");}
     fn gesture(&mut self)->&'static str{"unsupported"}
+    // Independent observation of actual live native content; never use the
+    // freshly edited peer's expected-value cache as a recovery oracle.
+    fn recovery_evidence(&mut self)->Vec<u8>{panic!("unsupported recovery evidence")}
     fn verify_fixture(&mut self,ctx:&Context,dir:&Path);
     fn close_restored(&mut self){panic!("not a restart fixture");}
     fn live_file(&mut self,_:FileOperation,_:&Path)->Result<(),FileFault>{Err(FileFault::Unsupported)}
@@ -225,6 +228,22 @@ impl Peer {
                 }else{"ui_file_invalid"}
             },
             "probe"=>self.editor.gesture(),
+            "recovery_evidence"=>{
+                let root=self.dir.parent().unwrap();
+                assert!(matches!(Editor::WORKSPACE,Workspace::Vector|Workspace::Effects|Workspace::Design|Workspace::Pdf|Workspace::Light)
+                    &&root.join("qa-preview").is_file()&&root.join("qa-lifecycle-fixture").is_file(),
+                    "private native recovery evidence only");
+                let evidence=self.editor.recovery_evidence();
+                assert!(!evidence.is_empty()&&evidence.len()<=4*1024*1024,"bounded actual native evidence");
+                // Unique sequence-bound evidence; no overwriting earlier observations.
+                use std::io::Write;
+                let mut out=std::fs::OpenOptions::new().write(true).create_new(true)
+                    .open(self.dir.join(format!("recovery-evidence-{seq}.bin"))).unwrap();
+                out.write_all(&evidence).unwrap();out.sync_all().unwrap();
+                // Publish the sequence only after the native observation is complete.
+                publish(&self.dir,"recovery-evidence",&format!("{seq}\n"));
+                "recovery_observed"
+            },
             "recovery_edit"=>{
                 let root=self.dir.parent().unwrap();
                 assert!(Editor::WORKSPACE==Workspace::Photo&&root.join("qa-preview").is_file()

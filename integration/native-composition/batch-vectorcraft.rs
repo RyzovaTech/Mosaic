@@ -45,6 +45,11 @@ impl NativeEditor for Editor{
         s.execute("file.close",&json!({})).unwrap();
     }
     fn live_file(&mut self,op:FileOperation,path:&Path)->Result<(),FileFault>{document_service::execute(self,op,path)}
+    fn recovery_evidence(&mut self)->Vec<u8>{
+        let image=self.0.session.execute("document.serialize",&json!({"format":"png","scale":0.25})).unwrap();
+        assert!(image["dataBase64"].as_str().is_some_and(|s|!s.is_empty()));
+        image.to_string().into_bytes()
+    }
     fn gesture(&mut self)->&'static str{
         let Some(expected)=self.1.as_ref()else{return "unsupported";};
         match self.0.session.execute("document.serialize",&json!({"format":"png","scale":0.25})){

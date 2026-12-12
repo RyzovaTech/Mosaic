@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real Rust Mosaic shell on an isolated Xvfb display."""
-import argparse,os,pathlib,signal,subprocess,time
+import argparse,hashlib,os,pathlib,signal,subprocess,time
 from menu_locator import snapshot_words,snapshot_dialog_words
 from Xlib import X,XK,display
 from Xlib.ext import xtest
@@ -27,12 +27,13 @@ def main():
     parser.add_argument("--link-only",action="store_true")
     parser.add_argument("--qa-package",type=pathlib.Path)
     parser.add_argument("--qa-commit")
+    parser.add_argument("--remaining-recovery",choices=("vectorcraft","effectcraft","designcraft","pdfcraft","lightcraft"))
     parser.add_argument("--film-recovery",action="store_true")
     parser.add_argument("--host-crash-source",action="store_true")
     parser.add_argument("--host-crash-recover",type=pathlib.Path)
     args=parser.parse_args()
-    require(sum((args.host_crash_source,bool(args.host_crash_recover),args.film_recovery))<=1,"conflicting recovery modes")
-    require(not (args.host_crash_source or args.host_crash_recover or args.film_recovery) or args.qa_package is not None,"installed recovery mode required")
+    require(sum((args.host_crash_source,bool(args.host_crash_recover),args.film_recovery,bool(args.remaining_recovery)))<=1,"conflicting recovery modes")
+    require(not (args.host_crash_source or args.host_crash_recover or args.film_recovery or args.remaining_recovery) or args.qa_package is not None,"installed recovery mode required")
     require(sum((args.chooser_only,args.menu_preflight,args.restart_only,args.lifecycle_only,args.auto_restore,args.live_files_only,args.m1_only,args.link_only,args.qa_package is not None))<=1,"conflicting test modes")
     shell,bins,base=(path.resolve(strict=True) for path in (args.shell,args.bins,args.base))
     if args.m1_only:(base/"m1-fixture").write_text("private native document fixture\n")
@@ -274,6 +275,106 @@ def main():
         # The host publishes layout during its first frame, before the X11 window is mapped.
         # Wait for the real mapping acknowledgment, not merely a metadata record.
         wait(lambda:host.get_attributes().map_state==X.IsViewable,"viewable Rust host before any topology assertion")
+        if args.remaining_recovery:
+            name=args.remaining_recovery
+            require(status()==("home",{}),"fresh installed recovery session")
+            (base/"qa-lifecycle-fixture").write_text("synthetic native recovery only\n")
+            def evidence(directory):
+                response=ask("recovery_evidence")
+                require(response[0]=="recovery_observed","actual native observation "+name)
+                ticket=(directory/"recovery-evidence").read_text().strip()
+                require(ticket.isdecimal(),"sequence-bound native evidence")
+                result=(directory/("recovery-evidence-"+ticket+".bin")).read_bytes()
+                require(0<len(result)<=4*1024*1024,"bounded native evidence")
+                return result
+            def equal_evidence(actual,expected,label):
+                require(actual==expected,f"{label}: actual={hashlib.sha256(actual).hexdigest()} ({len(actual)} bytes), expected={hashlib.sha256(expected).hexdigest()} ({len(expected)} bytes)")
+            open_editor(name)
+            require(ask("m1_edit")[0]=="m1_edited" and ask("probe")[0]=="redo","actual native edited content "+name)
+            source_evidence=evidence(base/name)
+            click("ui_file_save");click("ui_file_confirm")
+            light=name=="lightcraft";design=name=="designcraft"
+            wait(lambda:read("ui-file-status")==("flushed\n" if light else "copied\n" if design else "saved\n"),"native publication "+name)
+            record=read("ui-"+name+"-checkpoint-status").split()
+            require(len(record)==2 and record[0]=="saved","acknowledged checkpoint "+name)
+            checkpoint=base/record[1];payload=checkpoint.read_bytes()
+            filename={"vectorcraft":"live-save.vectorcraft","effectcraft":"live-save.ecproj","designcraft":"live-copy.designcraft","pdfcraft":"live-save.pdf","lightcraft":"catalog/catalog.snap"}[name]
+            original=base/name/filename
+            require(original.read_bytes()==payload and original.stat().st_ino!=checkpoint.stat().st_ino,"independent checkpoint "+name)
+            require((checkpoint.parent/"checkpoint.ready").is_file(),"checkpoint receipt "+name)
+            if light:
+                require(not (checkpoint.parent/"catalog.lock.owner").exists() and not (checkpoint.parent/"catalog.log").exists(),"snapshot excludes lock and log")
+            elif design:
+                require(ask("state")[-2]=="1","Design copy does not acknowledge original save")
+            else:
+                require(ask("state")[-2]=="0","native clean save "+name)
+            equal_evidence(evidence(base/name),source_evidence,"native content retained after publication "+name)
+            require(ask("crash")==["lost"],"actual peer loss "+name)
+            wait(lambda:layout_position("retry") is not None,"retry after loss "+name)
+            key="ui-"+name+"-recovery-status"
+            require(read(key)=="available\n" and not (base/name/"exit").exists(),"recovery available without false clean exit")
+            require(original.read_bytes()==payload and checkpoint.read_bytes()==payload,"crash preserved files "+name)
+            if light:
+                click("ui_recover_light")
+                wait(lambda:status()[1].get(name,(0,0,0))[2]==1,"native recovered catalog peer",seconds=110)
+                fresh=base/(name+"-2")
+                require(read("directory-"+name)==name+"-2" and (fresh/"recovered-catalog").is_file(),"explicit new catalog recovery")
+                equal_evidence(evidence(fresh),source_evidence,"actual recovered catalog photo IDs and exposures")
+                require(ask("state")[-2]=="0","native restored catalog clean")
+                require((fresh/"catalog/catalog.lock.owner").is_file(),"new catalog has its own native lock")
+                click("ui_close_workspace")
+                wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","recovered catalog close")
+                require(not (fresh/"catalog/catalog.lock.owner").exists(),"new lock released")
+            else:
+                click("retry")
+                wait(lambda:status()[1].get(name,(0,0,0))[2]==1,"fresh native peer "+name,seconds=110)
+                fresh=base/(name+"-2")
+                require(read("directory-"+name)==name+"-2","new attempt "+name)
+                extension=pathlib.Path(filename).suffix
+                recovered=fresh/("recovered"+extension)
+                require(not recovered.exists(),"no implicit recovery")
+                # Establish an actual dirty fixture and a known independent
+                # content oracle before copying, never discard it implicitly.
+                require(ask("m1_edit")[0]=="m1_edited" and ask("probe")[0]=="redo","fresh native content "+name)
+                xid=status()[1][name][0]
+                before=read(name+"-2/native-tabs")
+                fresh_evidence=evidence(fresh)
+                click("ui_recover_other")
+                wait(lambda:read(key)=="copied\n","explicit recovery copy "+name)
+                require(recovered.read_bytes()==payload and recovered.stat().st_ino!=checkpoint.stat().st_ino,"recovered copy exact bytes")
+                require(ask("probe")[0]=="redo" and ask("state")[-2]=="1" and read(name+"-2/native-tabs")==before,"dirty current native content preserved")
+                equal_evidence(evidence(fresh),fresh_evidence,"copy retains fresh native content "+name)
+                click("ui_recover_other")
+                wait(lambda:read(key)=="exists\n","recovery collision refused")
+                require(recovered.read_bytes()==payload,"no overwrite")
+                click("ui_file_open");click("ui_file_choice_"+recovered.name);click("ui_file_confirm")
+                wait(lambda:read("ui-file-status")=="dirty\n","dirty recovery reopen refused")
+                require(ask("probe")[0]=="redo","dirty refusal preserves content")
+                equal_evidence(evidence(fresh),fresh_evidence,"dirty refusal retains fresh native content "+name)
+                if design:
+                    require(ask("m1_save")[0]=="m1_saved" and ask("state")[-2]=="0","separate Design fixture-only original save")
+                else:
+                    click("ui_file_save");click("ui_file_confirm")
+                    wait(lambda:read("ui-file-status")=="saved\n","separate fresh save")
+                equal_evidence(evidence(fresh),fresh_evidence,"separate fresh save preserves native content "+name)
+                click("ui_file_open");click("ui_file_choice_"+recovered.name);click("ui_file_confirm")
+                wait(lambda:read("ui-file-status")=="opened\n","actual native recovery reopen "+name)
+                equal_evidence(evidence(fresh),source_evidence,"actual recovered original native content "+name)
+                require(ask("state")[-2]=="0","native recovered clean state "+name)
+                require(status()[1][name][0]==xid,"same fresh native peer "+name)
+                if name!="effectcraft":
+                    wait(lambda:read(name+"-2/native-tabs").strip()!=before.strip(),"replacement native identity "+name)
+                if name!="effectcraft":
+                    click("ui_close_document")
+                    wait(lambda:read("ui-document-close-status")=="closed\n","recovered document close")
+                click("ui_close_workspace")
+                wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","recovered workspace close")
+                require(recovered.read_bytes()==payload,"recovered document unchanged")
+            require(read(name+"-2/exit")=="clean\n","recovered peer clean exit")
+            click("ui_exit_preview",terminal=True)
+            require(original.read_bytes()==payload and checkpoint.read_bytes()==payload,"original and checkpoint retained after host exit")
+            print("MOSAIC_M13D_SAVED_RECOVERY_PASS",name,flush=True)
+            return
         if args.film_recovery:
             require(status()==("home",{}),"fresh installed Film recovery session")
             open_editor("filmcraft")

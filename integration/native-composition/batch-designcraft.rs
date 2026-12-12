@@ -37,6 +37,11 @@ impl NativeEditor for Editor{
         s.execute("file.open",&json!({"path":path})).unwrap();assert!(!s.doc().unwrap().is_dirty());
         let i=s.active_index().unwrap();s.close_document(i);
     }
+    fn recovery_evidence(&mut self)->Vec<u8>{
+        let info=self.0.session.execute("document.inspect",&json!({})).unwrap();
+        assert!(!info["stories"].is_null());
+        info["stories"].to_string().into_bytes()
+    }
     fn gesture(&mut self)->&'static str{
         let Some(expected)=self.1.as_ref()else{return "unsupported";};
         match self.0.session.execute("document.inspect",&json!({})){

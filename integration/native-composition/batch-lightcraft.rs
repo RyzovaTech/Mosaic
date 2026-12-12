@@ -6,6 +6,15 @@ impl NativeEditor for Editor{
     const NAME:&'static str="lightcraft";
     fn new(_: &Context,dir:&Path)->Self{
         let mut s=lightcraft_engine::Session::new();let path=dir.join("catalog");
+        let recovered=dir.parent().unwrap().join("qa-preview").is_file()&&dir.join("recovered-catalog").is_file();
+        if recovered{
+            assert!(lightcraft_engine::library::is_library(&path));
+            assert!(!path.join("catalog.lock.owner").exists());
+            s.open_library(&path,false).unwrap();
+            assert!(s.unsaved().is_none());
+            let id=s.active().or_else(||s.catalog.photos().next().map(|p|p.id)).expect("recovered procedural photo");
+            return Self(LightcraftApp::new(s,Services::default()),Some(id.0));
+        }
         assert!(!path.exists());s.open_library(&path,true).unwrap();
         Self(LightcraftApp::new(s,Services::default()),None)
     }
@@ -33,6 +42,12 @@ impl NativeEditor for Editor{
         s.close_library().unwrap();
     }
     fn preview_file_ready(&self)->bool{self.0.session.library.as_ref().is_some_and(|lib|lib.on_disk)}
+    fn recovery_evidence(&mut self)->Vec<u8>{
+        let mut rows:Vec<_>=self.0.session.catalog.photos().map(|p|(p.id.0,p.develop.light.exposure)).collect();
+        assert!(!rows.is_empty());
+        rows.sort_by_key(|row|row.0);
+        rows.iter().map(|(id,exposure)|format!("{id} {exposure}\n")).collect::<Vec<_>>().concat().into_bytes()
+    }
     fn gesture(&mut self)->&'static str{
         if self.0.session.catalog.photos().any(|p|Some(p.id.0)==self.1&&p.develop.light.exposure==1.25){"redo"}else{"other"}
     }
@@ -41,7 +56,16 @@ impl NativeEditor for Editor{
         if !std::fs::symlink_metadata(path).is_ok_and(|m|m.is_dir())||!s.library.as_ref().is_some_and(|lib|lib.on_disk&&lib.dir==path)
             ||!lightcraft_engine::library::is_library(path){return Err(FileFault::InvalidPath);}
         match op{
-            FileOperation::SaveNew=>{s.persist().map_err(|_|FileFault::Native)?;s.flush_log().map_err(|_|FileFault::Native)?;},
+            FileOperation::SaveNew=>{
+                s.persist().map_err(|_|FileFault::Native)?;s.flush_log().map_err(|_|FileFault::Native)?;
+                // Only the installed private catalog preview requests a
+                // synchronous full snapshot before acknowledging flush.
+                if path.parent().and_then(Path::parent).is_some_and(|root|root.join("qa-preview").is_file()){
+                    s.compact_library().map_err(|_|FileFault::Native)?;
+                    s.flush_log().map_err(|_|FileFault::Native)?;
+                    if !s.snapshot_holds_everything(){return Err(FileFault::NotClean);}
+                }
+            },
             FileOperation::ReopenSaved=>{if s.unsaved().is_some(){return Err(FileFault::Dirty);}s.open_library(path,false).map_err(|_|FileFault::Native)?;},
         }
         if s.unsaved().is_some(){return Err(FileFault::NotClean);}
