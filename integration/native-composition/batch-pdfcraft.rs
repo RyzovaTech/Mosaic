@@ -66,6 +66,21 @@ impl NativeEditor for Editor{
             Some(doc) if doc.info.pages.first().is_some_and(|p|p.rotation==90)=>"redo",_=>"other",
         }
     }
+    fn draft_copy(&mut self,_:&Context,path:&Path)->Result<(),FileFault>{
+        if self.0.views.len()!=1||!NativeEditor::dirty(self){return Err(FileFault::Unsupported);}
+        let (_,id)=self.0.active_ids().ok_or(FileFault::Native)?;
+        let prior=self.0.session.get(id).ok_or(FileFault::Native)?.path.clone();
+        let evidence=self.recovery_evidence();
+        let bytes=self.0.session.save_bytes(id).map_err(|_|FileFault::Native)?;
+        self.0.session.check_save(id,&bytes).map_err(|_|FileFault::Native)?;
+        publish_fixture_bytes(Workspace::Pdf,path,bytes.as_slice()).map_err(|e|if e.kind()==std::io::ErrorKind::AlreadyExists{FileFault::AlreadyExists}else{FileFault::Native})?;
+        // Deliberately never call mark_saved for a draft.
+        let current=self.0.session.get(id).ok_or(FileFault::Native)?;
+        if self.0.active_ids().map(|(_,v)|v)!=Some(id)||current.path!=prior||!current.dirty||self.recovery_evidence()!=evidence{
+            return Err(FileFault::NotClean);
+        }
+        Ok(())
+    }
     fn preview_file(&mut self,c:&Context,op:FileOperation,path:&Path)->Result<(),FileFault>{
         if self.0.views.len()!=1{return Err(FileFault::Unsupported);}
         let (i,id)=self.0.active_ids().ok_or(FileFault::Native)?;

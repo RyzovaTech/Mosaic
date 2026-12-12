@@ -59,7 +59,7 @@ impl NativeEditor for Editor{
     }
     fn assert_edited(&mut self){assert_eq!(&self.pixels(),self.expected.as_ref().unwrap());assert_eq!(self.app.session.documents().len(),1);}
     fn recovery_evidence(&mut self)->Vec<u8>{self.pixels()}
-    fn draft_copy(&mut self,path:&Path)->Result<(),FileFault>{
+    fn draft_copy(&mut self,_:&Context,path:&Path)->Result<(),FileFault>{
         if self.app.session.documents().len()!=1||!NativeEditor::dirty(self){return Err(FileFault::Unsupported);}
         let state=self.app.session.active().ok_or(FileFault::Native)?;
         let id=state.doc.id;let prior=state.path.clone();let pixels=self.pixels();
