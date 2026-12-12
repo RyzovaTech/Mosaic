@@ -48,6 +48,23 @@ impl NativeEditor for Editor{
         rows.sort_by_key(|row|row.0);
         rows.iter().map(|(id,exposure)|format!("{id} {exposure}\n")).collect::<Vec<_>>().concat().into_bytes()
     }
+    fn draft_copy(&mut self,_:&Context,path:&Path)->Result<(),FileFault>{
+        // Light's committed catalog edits use native journal persistence, not
+        // document dirty/save semantics. Never compact just to make this copy.
+        let evidence=self.recovery_evidence();
+        let s=&mut self.0.session;
+        s.persist().map_err(|_|FileFault::Native)?;
+        s.flush_log().map_err(|_|FileFault::Native)?;
+        if s.unsaved().is_some(){return Err(FileFault::NotClean);}
+        let lib=s.library.as_ref().ok_or(FileFault::Unsupported)?;
+        if !lib.on_disk||lib.journal().snapshot_running()||lib.dir!=path.parent().ok_or(FileFault::InvalidPath)?.join("catalog"){return Err(FileFault::Unsupported);}
+        let mut builder=std::fs::DirBuilder::new();
+        use std::os::unix::fs::DirBuilderExt;builder.mode(0o700);
+        builder.create(path).map_err(|_|FileFault::Native)?;
+        file_admission::copy_preview_catalog_journal(&lib.dir,path,128*1024*1024).map_err(|_|FileFault::Native)?;
+        if self.recovery_evidence()!=evidence{return Err(FileFault::NotClean);}
+        Ok(())
+    }
     fn gesture(&mut self)->&'static str{
         if self.0.session.catalog.photos().any(|p|Some(p.id.0)==self.1&&p.develop.light.exposure==1.25){"redo"}else{"other"}
     }

@@ -49,6 +49,20 @@ impl NativeEditor for Editor{
         assert!(info["layers"].is_array());
         info["layers"].to_string().into_bytes()
     }
+    fn draft_copy(&mut self,_:&Context,path:&Path)->Result<(),FileFault>{
+        if !self.preview_file_ready()||!NativeEditor::dirty(self){return Err(FileFault::Unsupported);}
+        let evidence=self.recovery_evidence();
+        let s=&mut self.0.session;
+        let prior=s.path.clone();let revision=s.revision;let saved=s.saved_revision;
+        let original=std::sync::Arc::clone(&s.services);
+        s.services=std::sync::Arc::new(FixtureEffectsWriter{original:std::sync::Arc::clone(&original),target:path.into()});
+        let result=s.execute("file.saveCopy",json!({"path":path}));
+        s.services=original;
+        result.map_err(|_|FileFault::Native)?;
+        if s.path!=prior||s.revision!=revision||s.saved_revision!=saved||!s.is_dirty(){return Err(FileFault::NotClean);}
+        if self.recovery_evidence()!=evidence{return Err(FileFault::NotClean);}
+        Ok(())
+    }
     fn gesture(&mut self)->&'static str{
         let Some(expected)=self.1.as_ref()else{return "unsupported";};
         match self.0.session.execute("comp.info",json!({})){

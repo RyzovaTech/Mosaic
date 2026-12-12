@@ -48,6 +48,21 @@ impl NativeEditor for Editor{
         let info=self.0.session.execute("sequence.inspect",json!({})).unwrap();
         assert!(info.to_string().contains("Mosaic composition marker"),"native marker survives switching");
     }
+    fn draft_copy(&mut self,_:&Context,path:&Path)->Result<(),FileFault>{
+        if !self.preview_file_ready()||!NativeEditor::dirty(self){return Err(FileFault::Unsupported);}
+        let s=&mut self.0.session;
+        let prior=s.path.clone();let revision=s.revision;let saved=s.saved_revision;
+        let project=std::sync::Arc::clone(&s.project);
+        let before=s.execute("sequence.inspect",json!({})).map_err(|_|FileFault::Native)?;
+        let original=std::sync::Arc::clone(&s.services);
+        s.services=std::sync::Arc::new(FixtureFilmWriter{original:std::sync::Arc::clone(&original),target:path.into()});
+        let result=s.execute("file.saveCopy",json!({"path":path}));
+        s.services=original;
+        result.map_err(|_|FileFault::Native)?;
+        if s.path!=prior||s.revision!=revision||s.saved_revision!=saved||!s.is_dirty()||!std::sync::Arc::ptr_eq(&project,&s.project)
+            ||s.execute("sequence.inspect",json!({})).map_err(|_|FileFault::Native)?!=before{return Err(FileFault::NotClean);}
+        Ok(())
+    }
     fn gesture(&mut self)->&'static str{
         let info=self.0.session.execute("sequence.inspect",json!({})).expect("active original Film sequence");
         if info.to_string().contains("Mosaic composition marker"){"redo"}else{"undo"}

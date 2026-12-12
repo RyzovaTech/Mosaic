@@ -90,6 +90,26 @@ pub fn copy_preview_catalog_snapshot(source:&Path,dest:&Path,max_bytes:u64)->io:
     let selected=SelectedFile::from_picker(Workspace::Light,PickPurpose::OpenNative,path)?;
     import_selected(selected,dest,"catalog.snap",max_bytes)
 }
+/// Copy a flushed native catalog snapshot and nonempty journal into a new
+/// private folder. The live caller must hold its native lock, flush writes,
+/// and refuse a running compaction. Subsequent copies use immutable staging.
+/// Never copy lock files, media, or arbitrary directory contents.
+pub fn copy_preview_catalog_journal(source:&Path,dest:&Path,max_bytes:u64)->io::Result<PathBuf>{
+    let snap=source.join("catalog.snap");let log=source.join("catalog.log");
+    let sm=fs::symlink_metadata(&snap)?;let lm=fs::symlink_metadata(&log)?;
+    if !sm.is_file()||!lm.is_file()||sm.len()==0||lm.len()==0||sm.len().checked_add(lm.len()).is_none_or(|n|n>max_bytes){
+        return Err(invalid("bounded nonempty snapshot and journal required"));
+    }
+    #[cfg(unix)]{
+        use std::os::unix::fs::MetadataExt;
+        if sm.nlink()!=1||lm.nlink()!=1{return Err(invalid("linked catalog file refused"));}
+    }
+    let copy=copy_preview_catalog_snapshot(source,dest,max_bytes)?;
+    let selection=SelectedFile::from_picker(Workspace::Light,PickPurpose::OpenNative,log)?;
+    import_selected(selection,dest,"catalog.log",max_bytes-sm.len())?;
+    File::open(dest)?.sync_all()?;
+    Ok(copy)
+}
 /// A native dialog result is not a filesystem grant. Require the exact
 /// absolute path of a single file inside the existing synthetic inbox.
 pub fn preview_photo_dialog_name(inbox:&Path,selected:&Path)->io::Result<String>{
