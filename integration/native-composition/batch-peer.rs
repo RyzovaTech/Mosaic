@@ -203,13 +203,13 @@ impl Peer {
                 }else{"ui_unknown"}
             },
             "ui_photo_draft"=>{
-                assert!(matches!(Editor::WORKSPACE,Workspace::Photo|Workspace::Pdf|Workspace::Design|Workspace::Vector)&&self.dir.parent().unwrap().join("qa-preview").is_file(),"private native draft only");
-                if !self.editor.preview_file_ready()||!NativeEditor::dirty(&self.editor){"ui_draft_refused"}
+                assert!(matches!(Editor::WORKSPACE,Workspace::Photo|Workspace::Pdf|Workspace::Design|Workspace::Vector|Workspace::Film|Workspace::Effects|Workspace::Light)&&self.dir.parent().unwrap().join("qa-preview").is_file(),"private native draft only");
+                if !self.editor.preview_file_ready()||(Editor::WORKSPACE!=Workspace::Light&&!NativeEditor::dirty(&self.editor)){"ui_draft_refused"}
                 else{
-                    let suffix=match Editor::WORKSPACE{Workspace::Photo=>"pcraft",Workspace::Pdf=>"pdf",Workspace::Design=>"designcraft",Workspace::Vector=>"vectorcraft",_=>unreachable!()};
+                    let suffix=match Editor::WORKSPACE{Workspace::Photo=>"pcraft",Workspace::Pdf=>"pdf",Workspace::Design=>"designcraft",Workspace::Vector=>"vectorcraft",Workspace::Film=>"fcproj",Workspace::Effects=>"ecproj",Workspace::Light=>"catalog"};
                     let path=self.dir.join(format!("draft-{seq}.{suffix}"));
                     match self.editor.draft_copy(ctx,&path){
-                        Ok(()) if NativeEditor::dirty(&self.editor)=>"ui_draft_copied",
+                        Ok(()) if Editor::WORKSPACE==Workspace::Light||NativeEditor::dirty(&self.editor)=>"ui_draft_copied",
                         _=>"ui_draft_refused",
                     }
                 }

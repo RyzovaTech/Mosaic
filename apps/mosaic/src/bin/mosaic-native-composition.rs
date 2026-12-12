@@ -13,7 +13,7 @@ use eframe::egui;
 use mosaic_core::{Workspace,chrome::{Chrome,Page,CloseState},surface::{SurfaceRegistry,SurfaceId,Extent},lifecycle::{Attempt,Attempts},session_manifest::SessionManifest};
 use raw_window_handle::{HasWindowHandle,RawWindowHandle};
 use mosaic_core::native_ui::{parse_native_tabs,FocusOwner,focus_owner};
-use mosaic_core::{document_service::FileOperation,file_admission::{preview_native_path,import_preview_photo,import_preview_photo_as,preview_photo_dialog_name,copy_preview_native,copy_preview_catalog_snapshot}};
+use mosaic_core::{document_service::FileOperation,file_admission::{preview_native_path,import_preview_photo,import_preview_photo_as,preview_photo_dialog_name,copy_preview_native,copy_preview_catalog_snapshot,copy_preview_catalog_journal}};
 use mosaic_core::{live_linking::{Coordinator,Ticket,Completion,Fault as LinkFault},universal_project::{UniversalProject,NodeId,LinkId,LinkMode,Representation}};
 use mosaic_core::resources::{Activity,activity,host_poll_ms,parse_rss_kib};
 use mosaic_core::output_center::{History,Readiness,package_readiness,native_frame_readiness,publish_package_png,publish_saved_png};
@@ -182,7 +182,9 @@ impl Host{
             let folder=source.parent().ok_or("missing catalog checkpoint folder")?;
             if folder.parent()!=Some(self.dir.as_path()){return Err("invalid catalog checkpoint folder".into());}
             let catalog=dir.join("catalog");fs::create_dir(&catalog)?;
-            copy_preview_catalog_snapshot(folder,&catalog,128*1024*1024)?;
+            if folder.file_name().and_then(|v|v.to_str()).is_some_and(|v|v.starts_with("qa-lightcraft-draft-")){
+                copy_preview_catalog_journal(folder,&catalog,128*1024*1024)?;
+            }else{copy_preview_catalog_snapshot(folder,&catalog,128*1024*1024)?;}
             publish(&dir,"recovered-catalog",&format!("{generation}\n"));
         }
         let restart=self.dir.join("restart-fixtures");
@@ -603,7 +605,7 @@ impl Host{
                     "ui_photo_draft"=>{
                         let label=if reply.starts_with("ui_draft_copied "){
                             let result=(||->std::io::Result<PathBuf>{
-                                let (kind,suffix)=match pending.w{Workspace::Photo=>("photo","pcraft"),Workspace::Pdf=>("pdfcraft","pdf"),Workspace::Design=>("designcraft","designcraft"),Workspace::Vector=>("vectorcraft","vectorcraft"),_=>return Err(std::io::Error::other("unsupported draft workspace"))};
+                                let (kind,suffix)=match pending.w{Workspace::Photo=>("photo","pcraft"),Workspace::Pdf=>("pdfcraft","pdf"),Workspace::Design=>("designcraft","designcraft"),Workspace::Vector=>("vectorcraft","vectorcraft"),Workspace::Film=>("film","fcproj"),Workspace::Effects=>("effectcraft","ecproj"),Workspace::Light=>("lightcraft","catalog")};
                                 let name=format!("draft-{}.{suffix}",pending.peer_seq);
                                 let folder=self.dir.join(format!("qa-{kind}-draft-{}-{}",p.attempt.generation,pending.peer_seq));
                                 let mut builder=fs::DirBuilder::new();
@@ -611,7 +613,9 @@ impl Host{
                                     use std::os::unix::fs::DirBuilderExt;builder.mode(0o700);
                                 }
                                 builder.create(&folder)?;
-                                let copy=copy_preview_native(pending.w,&p.dir,&folder,&name,&name,128*1024*1024)?;
+                                let copy=if pending.w==Workspace::Light{
+                                    copy_preview_catalog_journal(&p.dir.join(&name),&folder,128*1024*1024)?
+                                }else{copy_preview_native(pending.w,&p.dir,&folder,&name,&name,128*1024*1024)?};
                                 fs::File::open(&folder)?.sync_all()?;
                                 fs::File::open(&self.dir)?.sync_all()?;
                                 Ok(copy)
@@ -621,7 +625,8 @@ impl Host{
                                 Err(err)=>{eprintln!("{} draft checkpoint not confirmed: {err}",pending.w.name());"failed"},
                             }
                         }else{"refused"};
-                        self.close_message=format!("{} draft: {label}. This is not a normal Save; unsaved changes remain dirty.",pending.w.name());
+                        self.close_message=if pending.w==Workspace::Light{format!("Catalog journal checkpoint: {label}. Native journal flush, not a document draft.")}
+                        else{format!("{} draft: {label}. This is not a normal Save; unsaved changes remain dirty.",pending.w.name())};
                         self.focus_needed=true;
                         publish_observation(&self.dir,"ui-draft-status",&format!("{label}\n"));
                     },
@@ -812,7 +817,7 @@ impl Host{
             copy_preview_native(Workspace::Film,folder,&p.dir,name,"recovered.fcproj",128*1024*1024)
         })();
         let label=match result{Ok(_)=>"copied",Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>"exists",Err(_)=>"refused"};
-        self.close_message=format!("Saved Film project recovery: {label}. Reopen recovered.fcproj separately. Linked media is not recovered.");
+        self.close_message=format!("Film project recovery copy: {label}. Reopen recovered.fcproj separately. Linked media is not recovered.");
         self.focus_needed=true;
         publish_observation(&self.dir,"ui-film-recovery-status",&format!("{label}\n"));
     }
@@ -842,7 +847,7 @@ impl Host{
     }
     fn ui_photo_draft(&mut self){
         let Some(w)=self.active()else{return;};
-        if !self.dir.join("qa-preview").is_file()||!matches!(w,Workspace::Photo|Workspace::Pdf|Workspace::Design|Workspace::Vector)||self.pending.is_some()
+        if !self.dir.join("qa-preview").is_file()||!matches!(w,Workspace::Photo|Workspace::Pdf|Workspace::Design|Workspace::Vector|Workspace::Film|Workspace::Effects|Workspace::Light)||self.pending.is_some()
             ||self.chooser||self.navigator.is_some()||self.shelf_open||self.output_open||self.split.is_some()
             ||self.file_picker.is_some()||self.import_picker||self.os_dialog.is_some(){return;}
         let Some(p)=self.peers.iter_mut().find(|p|p.w==w&&p.ready)else{return;};
@@ -1033,8 +1038,8 @@ impl eframe::App for Host{
                         let open_label=if w==Workspace::Light{"Reopen current catalog…".into()}else{format!("Reopen {} file…",w.name())};
                         let r=ui.button(open_label);record(&mut layout,"ui_file_open",&r,ppp);
                         if r.clicked(){self.import_picker=false;self.file_picker=Some(FileOperation::ReopenSaved);self.file_name=if w==Workspace::Light{"catalog".into()}else{String::new()};self.focus_needed=true;}
-                        if matches!(w,Workspace::Photo|Workspace::Pdf|Workspace::Design|Workspace::Vector){
-                            let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,egui::Button::new("Protect unsaved draft"));
+                        if matches!(w,Workspace::Photo|Workspace::Pdf|Workspace::Design|Workspace::Vector|Workspace::Film|Workspace::Effects|Workspace::Light){
+                            let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,egui::Button::new(if w==Workspace::Light{"Protect catalog journal"}else{"Protect unsaved draft"}));
                             record(&mut layout,"ui_photo_draft",&r,ppp);
                             if r.clicked(){protect_draft=true;}
                         }
@@ -1051,10 +1056,10 @@ impl eframe::App for Host{
                             }
                         }
                         if w==Workspace::Film{
-                            if let Some((generation,_))=&self.film_recovery{
+                            if let Some((generation,source))=&self.film_recovery{
                                 if self.peers.iter().any(|p|p.w==w&&p.attempt.generation>*generation){
                                     let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,
-                                        egui::Button::new(format!("Copy saved Film recovery (attempt {generation})")));
+                                        egui::Button::new(if source.parent().and_then(Path::file_name).and_then(|v|v.to_str()).is_some_and(|v|v.starts_with("qa-film-draft-")){format!("Copy protected Film draft (attempt {generation})")}else{format!("Copy saved Film recovery (attempt {generation})")}));
                                     record(&mut layout,"ui_recover_film",&r,ppp);
                                     if r.clicked(){recover_film=true;}
                                 }
@@ -1475,7 +1480,8 @@ impl eframe::App for Host{
                 let r=ui.button("Retry with fresh fixture");record(&mut layout,"retry",&r,ppp);
                 if r.clicked(){open=Some(*w);}
                 if *w==Workspace::Light&&self.other_recovery.iter().any(|(kind,_,_)|*kind==*w){
-                    let r=ui.button("Start new catalog from saved snapshot");record(&mut layout,"ui_recover_light",&r,ppp);
+                    let journal=self.other_recovery.iter().find(|(kind,_,_)|*kind==*w).and_then(|(_,_,p)|p.parent()).and_then(Path::file_name).and_then(|v|v.to_str()).is_some_and(|v|v.starts_with("qa-lightcraft-draft-"));
+                    let r=ui.button(if journal{"Start new catalog from protected journal"}else{"Start new catalog from saved snapshot"});record(&mut layout,"ui_recover_light",&r,ppp);
                     if r.clicked(){recover_light=true;}
                 }
             }else if !self.peers.iter().any(|p|Some(p.w)==self.active()&&p.ready){ui.spinner();ui.label("Starting original editor…");}

@@ -147,3 +147,7 @@ Extend the D.5.1 explicit action to PDF and Design. PDF uses the real save_bytes
 ## M13D.5.3 — explicit VectorCraft unsaved draft (candidate)
 
 Extend the private draft action to VectorCraft using its native SaveMode::Copy plan and the existing bounded single-file no-clobber publisher. Preserve original document identity, path, dirty state and rendered native evidence. The separate installed draft gate requires actual dirty peer loss, independent bytes, explicit recovery copy, collision and dirty reopen refusal, exact native render recovery and clean exit. All previous gates remain. No automatic capture, host restart recovery, arbitrary linked asset coverage or production guarantees. Film, Effects and Light draft work remain pending. Fresh CI required.
+
+## M13D.5.4 — Film and Effects drafts, Light journal protection (candidate)
+
+Film and Effects use original file.saveCopy with bounded no-clobber native publication, preserve path/revisions/dirty state and native content, and require independent installed actual dirty peer crash gates. Light uses native persist/flush and a separate snapshot plus nonempty journal checkpoint, refusing active compaction, excluding lock/media, and replaying in a new catalog after actual peer loss. This protects committed journaled catalog changes, not in-progress uncommitted gestures or failed writes. No general media/linked assets, automatic draft capture, host-restart draft discovery or production guarantees. All previous gates retained. Fresh CI required.

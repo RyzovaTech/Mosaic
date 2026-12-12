@@ -34,7 +34,7 @@ def main():
     parser.add_argument("--host-crash-source",action="store_true")
     parser.add_argument("--host-crash-recover",type=pathlib.Path)
     args=parser.parse_args()
-    require(not args.draft_recovery or args.remaining_recovery in ("designcraft","pdfcraft","vectorcraft"),"draft mode requires Design, PDF or Vector recovery")
+    require(not args.draft_recovery or (args.film_recovery or args.remaining_recovery in ("designcraft","pdfcraft","vectorcraft","effectcraft","lightcraft")),"draft mode requires supported recovery mode")
     require(sum((args.host_crash_source,bool(args.host_crash_recover),args.film_recovery,bool(args.remaining_recovery),args.photo_draft))<=1,"conflicting recovery modes")
     require(not (args.host_crash_source or args.host_crash_recover or args.film_recovery or args.remaining_recovery or args.photo_draft) or args.qa_package is not None,"installed recovery mode required")
     require(sum((args.chooser_only,args.menu_preflight,args.restart_only,args.lifecycle_only,args.auto_restore,args.live_files_only,args.m1_only,args.link_only,args.qa_package is not None))<=1,"conflicting test modes")
@@ -346,18 +346,27 @@ def main():
             light=name=="lightcraft";design=name=="designcraft";draft=args.draft_recovery
             filename={"vectorcraft":"live-save.vectorcraft","effectcraft":"live-save.ecproj","designcraft":"live-copy.designcraft","pdfcraft":"live-save.pdf","lightcraft":"catalog/catalog.snap"}[name]
             if draft:
-                tabs=read(name+"/native-tabs")
-                require(ask("state")[-2]=="1","actual dirty source before draft")
+                tabs=read(name+"/native-tabs") if name!="effectcraft" and not light else None
+                if not light: require(ask("state")[-2]=="1","actual dirty source before draft")
                 click("ui_photo_draft")
                 wait(lambda:read("ui-draft-status")=="protected\n","explicit durable draft "+name)
-                copies=list(base.glob("qa-"+name+"-draft-*/*"+pathlib.Path(filename).suffix))
+                copies=list(base.glob("qa-"+name+"-draft-*/catalog.snap" if light else "qa-"+name+"-draft-*/*"+pathlib.Path(filename).suffix))
                 require(len(copies)==1,"single draft checkpoint")
                 checkpoint=copies[0]
-                original=base/name/checkpoint.name
-                require(not (base/name/filename).exists(),"no ordinary save")
-                require(ask("state")[-2]=="1" and read(name+"/native-tabs")==tabs,"draft preserves dirty source identity")
-                click("ui_close_document")
-                wait(lambda:read("ui-document-close-status")=="dirty\n","draft cannot authorize dirty close")
+                if light:
+                    stages=list((base/name).glob("draft-*.catalog"))
+                    require(len(stages)==1,"independent native journal stage")
+                    original=stages[0]/"catalog.snap"
+                    journal=(checkpoint.parent/"catalog.log").read_bytes()
+                    require(journal and (stages[0]/"catalog.log").read_bytes()==journal,"nonempty journal copied")
+                    require(not (checkpoint.parent/"catalog.lock.owner").exists(),"journal checkpoint excludes native lock")
+                    require(not list(base.glob("qa-lightcraft-checkpoint-*")),"no ordinary compacted checkpoint")
+                else:
+                    original=base/name/checkpoint.name
+                    require(not (base/name/filename).exists(),"no ordinary save")
+                    require(ask("state")[-2]=="1" and (tabs is None or read(name+"/native-tabs")==tabs),"draft preserves dirty source identity")
+                    click("ui_close_workspace" if name=="effectcraft" else "ui_close_document")
+                    wait(lambda:read("ui-close-status" if name=="effectcraft" else "ui-document-close-status")=="dirty\n","draft cannot authorize dirty close")
             else:
                 click("ui_file_save");click("ui_file_confirm")
                 wait(lambda:read("ui-file-status")==("flushed\n" if light else "copied\n" if design else "saved\n"),"native publication "+name)
@@ -369,7 +378,7 @@ def main():
             payload=checkpoint.read_bytes()
             require(original.read_bytes()==payload and original.stat().st_ino!=checkpoint.stat().st_ino,"independent checkpoint "+name)
             if light:
-                require(not (checkpoint.parent/"catalog.lock.owner").exists() and not (checkpoint.parent/"catalog.log").exists(),"snapshot excludes lock and log")
+                require(not (checkpoint.parent/"catalog.lock.owner").exists() and ((checkpoint.parent/"catalog.log").exists()==draft),"catalog copy excludes lock; journal only in journal mode")
             elif design or draft:
                 require(ask("state")[-2]=="1","copy does not acknowledge original save")
             else:
@@ -439,21 +448,36 @@ def main():
             require(read(name+"-2/exit")=="clean\n","recovered peer clean exit")
             click("ui_exit_preview",terminal=True)
             require(original.read_bytes()==payload and checkpoint.read_bytes()==payload,"original and checkpoint retained after host exit")
-            print("MOSAIC_M13D_UNSAVED_DRAFT_PASS" if draft else "MOSAIC_M13D_SAVED_RECOVERY_PASS",name,flush=True)
+            if light and draft:
+                require((checkpoint.parent/"catalog.log").read_bytes()==journal and (original.parent/"catalog.log").read_bytes()==journal,"journal sources retained")
+            print("MOSAIC_M13D_CATALOG_JOURNAL_PASS" if light and draft else "MOSAIC_M13D_UNSAVED_DRAFT_PASS" if draft else "MOSAIC_M13D_SAVED_RECOVERY_PASS",name,flush=True)
             return
         if args.film_recovery:
             require(status()==("home",{}),"fresh installed Film recovery session")
             open_editor("filmcraft")
             require(ask("edit")[-2:]==["1","1"] and ask("probe")[0]=="redo","actual native Film timeline marker")
-            click("ui_file_save");click("ui_file_confirm")
-            wait(lambda:read("ui-file-status")=="saved\n","Film native save")
-            record=read("ui-film-checkpoint-status").split()
-            require(len(record)==2 and record[0]=="saved","Film checkpoint acknowledged")
-            checkpoint=base/record[1]
-            original=base/"filmcraft/live-save.fcproj";payload=original.read_bytes()
+            if args.draft_recovery:
+                require(ask("state")[-2]=="1","actual dirty Film source")
+                click("ui_photo_draft")
+                wait(lambda:read("ui-draft-status")=="protected\n","Film native draft")
+                copies=list(base.glob("qa-film-draft-*/*.fcproj"))
+                require(len(copies)==1,"single Film draft")
+                checkpoint=copies[0];original=base/"filmcraft"/checkpoint.name
+                require(not (base/"filmcraft/live-save.fcproj").exists(),"no ordinary Film save")
+                require(ask("probe")[0]=="redo" and ask("state")[-2]=="1","Film draft retains dirty marker")
+                click("ui_close_workspace")
+                wait(lambda:read("ui-close-status")=="dirty\n","Film draft cannot authorize dirty close")
+            else:
+                click("ui_file_save");click("ui_file_confirm")
+                wait(lambda:read("ui-file-status")=="saved\n","Film native save")
+                record=read("ui-film-checkpoint-status").split()
+                require(len(record)==2 and record[0]=="saved","Film checkpoint acknowledged")
+                checkpoint=base/record[1]
+                original=base/"filmcraft/live-save.fcproj"
+                receipt=(checkpoint.parent/"checkpoint.ready").read_text()
+                require(receipt==f"MOSAIC_FILM_CHECKPOINT 1 live-save.fcproj {original.stat().st_size}\n","Film checkpoint receipt")
+            payload=original.read_bytes()
             require(checkpoint.read_bytes()==payload and checkpoint.stat().st_ino!=original.stat().st_ino,"independent Film checkpoint")
-            receipt=(checkpoint.parent/"checkpoint.ready").read_text()
-            require(receipt==f"MOSAIC_FILM_CHECKPOINT 1 live-save.fcproj {len(payload)}\n","Film checkpoint receipt")
             require(ask("crash")==["lost"],"actual Film peer loss")
             wait(lambda:layout_position("retry") is not None,"Film retry after loss")
             require(read("ui-film-recovery-status")=="available\n" and not (base/"filmcraft/exit").exists(),"lost Film checkpoint, no false clean exit")
@@ -487,7 +511,7 @@ def main():
             require(read("filmcraft-2/exit")=="clean\n","fresh Film clean exit")
             click("ui_exit_preview",terminal=True)
             require(original.read_bytes()==payload and checkpoint.read_bytes()==payload and recovered.read_bytes()==payload and fresh_saved.read_bytes()==fresh_bytes,"all Film files retained after host exit")
-            print("MOSAIC_M13D_FILM_SAVED_RECOVERY_PASS",flush=True)
+            print("MOSAIC_M13D_FILM_UNSAVED_DRAFT_PASS" if args.draft_recovery else "MOSAIC_M13D_FILM_SAVED_RECOVERY_PASS",flush=True)
             return
         if args.host_crash_source:
             require(status()==("home",{}),"fresh crash source host")
