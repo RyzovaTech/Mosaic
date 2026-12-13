@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from qa_install import TARGETS,allowed,check,digest,elf,admit_restart_photo
+from qa_install import TARGETS,allowed,check,digest,elf,admit_restart_photo,admit_restart_native
 class PackageTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
@@ -86,4 +86,25 @@ class DraftRestartTests(unittest.TestCase):
     def test_linked_payload(self):
         os.link(self.payload,self.folder/"alias")
         with self.assertRaises(ValueError):self.admit()
+class NativeDraftRestartTests(unittest.TestCase):
+    def test_all_native_admissions_and_wrong_receipts(self):
+        for kind,ext in (("film","fcproj"),("vectorcraft","vectorcraft"),("effectcraft","ecproj"),("designcraft","designcraft"),("pdfcraft","pdf"),("lightcraft","snap")):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp).resolve();old=root/"old";new=root/"new"
+                old.mkdir(mode=0o700);new.mkdir(mode=0o700);sha="a"*40
+                (old/"qa-preview").write_text("internal synthetic preview only\n"+sha+"\n")
+                ident=f"qa-{kind}-draft-1-3";folder=old/ident;folder.mkdir(mode=0o700)
+                leaf="catalog.snap" if kind=="lightcraft" else f"draft-3.{ext}"
+                (folder/leaf).write_bytes(b"fixture")
+                if kind=="lightcraft":(folder/"catalog.log").write_bytes(b"journal")
+                receipt=folder/"draft.ready"
+                valid=f"MOSAIC_NATIVE_DRAFT 1 {kind} {leaf} 7"+(" 7" if kind=="lightcraft" else "")+"\n"
+                receipt.write_text(valid.replace(" 7"," 8",1))
+                with self.assertRaises(ValueError):admit_restart_native(old,new,sha,ident)
+                receipt.write_text(valid)
+                self.assertEqual(admit_restart_native(old,new,sha,ident),kind+"-draft")
+                dest=new/f"qa-{kind}-draft-restart"
+                self.assertEqual((dest/("catalog.snap" if kind=="lightcraft" else "recovery."+ext)).read_bytes(),b"fixture")
+                if kind=="lightcraft":self.assertEqual((dest/"catalog.log").read_bytes(),b"journal")
+                with self.assertRaises(FileExistsError):admit_restart_native(old,new,sha,ident)
 if __name__=="__main__":unittest.main()
