@@ -1207,7 +1207,8 @@ impl eframe::App for Host{
                         else if op==FileOperation::SaveNew{
                             ui.horizontal(|ui|{
                                 ui.label("New filename");
-                                ui.add(egui::TextEdit::singleline(&mut self.file_name).char_limit(80));
+                                let r=ui.add(egui::TextEdit::singleline(&mut self.file_name).id_salt("private-native-filename").char_limit(80));
+                                record(&mut layout,"ui_file_name",&r,ppp);
                             });
                         }else if let Some(p)=self.peers.iter().find(|p|p.w==w){
                             let mut names:Vec<String>=fs::read_dir(&p.dir).into_iter().flatten().take(64)
