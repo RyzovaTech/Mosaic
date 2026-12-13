@@ -29,11 +29,13 @@ def main():
     parser.add_argument("--qa-commit")
     parser.add_argument("--remaining-recovery",choices=("vectorcraft","effectcraft","designcraft","pdfcraft","lightcraft"))
     parser.add_argument("--draft-recovery",action="store_true")
+    parser.add_argument("--auto-draft",action="store_true")
     parser.add_argument("--photo-draft",action="store_true")
     parser.add_argument("--film-recovery",action="store_true")
     parser.add_argument("--host-crash-source",action="store_true")
     parser.add_argument("--host-crash-recover",type=pathlib.Path)
     args=parser.parse_args()
+    require(not args.auto_draft or args.photo_draft or args.draft_recovery,"automatic mode requires draft recovery")
     require(not args.draft_recovery or (args.film_recovery or args.remaining_recovery in ("designcraft","pdfcraft","vectorcraft","effectcraft","lightcraft")),"draft mode requires supported recovery mode")
     require(sum((args.host_crash_source,bool(args.host_crash_recover),args.film_recovery,bool(args.remaining_recovery),args.photo_draft))<=1,"conflicting recovery modes")
     require(not (args.host_crash_source or args.host_crash_recover or args.film_recovery or args.remaining_recovery or args.photo_draft) or args.qa_package is not None,"installed recovery mode required")
@@ -272,6 +274,16 @@ def main():
         require(directory==name or (directory.startswith(name+"-") and directory[len(name)+1:].isdigit()),"invalid attempt directory")
         require((base/directory/"exit").read_text()=="clean\n","missing peer shutdown ack")
         print("MOSAIC_R12_WORKSPACE_PASS",name,flush=True)
+    def protect_draft():
+        if args.auto_draft:
+            click("ui_auto_draft")
+            wait(lambda:read("ui-auto-draft-status")=="armed\n","explicit auto opt-in")
+            wait(lambda:read("ui-auto-draft-status")=="protected\n","automatic native capture",seconds=45)
+            click("ui_auto_draft")
+            wait(lambda:read("ui-auto-draft-status")=="off\n","auto protection disabled")
+        else:
+            click("ui_photo_draft")
+            wait(lambda:read("ui-draft-status")=="protected\n","explicit native capture")
     try:
         host=d.create_resource_object("window",int(wait(lambda:read("root"),"Rust root handle")))
         wait(lambda:bool(read("layout")),"Rust host layout")
@@ -294,8 +306,7 @@ def main():
             edited=pixels(old)
             require(edited!=blank,"distinct actual draft pixels")
             tabs=read("photocraft/native-tabs")
-            click("ui_photo_draft")
-            wait(lambda:read("ui-draft-status")=="protected\n","durable explicit draft")
+            protect_draft()
             checkpoints=list(base.glob("qa-photo-draft-*/*.pcraft"))
             require(len(checkpoints)==1,"one confirmed draft checkpoint")
             checkpoint=checkpoints[0];payload=checkpoint.read_bytes()
@@ -324,7 +335,7 @@ def main():
             click("ui_close_workspace");wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","draft recovered peer close")
             click("ui_exit_preview",terminal=True)
             require(checkpoint.read_bytes()==payload and recovered.read_bytes()==payload,"draft bytes retained")
-            print("MOSAIC_M13D_EXPLICIT_UNSAVED_PHOTO_DRAFT_PASS",flush=True)
+            print("MOSAIC_M13D_AUTO_DRAFT_PASS photocraft" if args.auto_draft else "MOSAIC_M13D_EXPLICIT_UNSAVED_PHOTO_DRAFT_PASS",flush=True)
             return
         if args.remaining_recovery:
             name=args.remaining_recovery
@@ -348,8 +359,7 @@ def main():
             if draft:
                 tabs=read(name+"/native-tabs") if name!="effectcraft" and not light else None
                 if not light: require(ask("state")[-2]=="1","actual dirty source before draft")
-                click("ui_photo_draft")
-                wait(lambda:read("ui-draft-status")=="protected\n","explicit durable draft "+name)
+                protect_draft()
                 copies=list(base.glob("qa-"+name+"-draft-*/catalog.snap" if light else "qa-"+name+"-draft-*/*"+pathlib.Path(filename).suffix))
                 require(len(copies)==1,"single draft checkpoint")
                 checkpoint=copies[0]
@@ -450,7 +460,7 @@ def main():
             require(original.read_bytes()==payload and checkpoint.read_bytes()==payload,"original and checkpoint retained after host exit")
             if light and draft:
                 require((checkpoint.parent/"catalog.log").read_bytes()==journal and (original.parent/"catalog.log").read_bytes()==journal,"journal sources retained")
-            print("MOSAIC_M13D_CATALOG_JOURNAL_PASS" if light and draft else "MOSAIC_M13D_UNSAVED_DRAFT_PASS" if draft else "MOSAIC_M13D_SAVED_RECOVERY_PASS",name,flush=True)
+            print("MOSAIC_M13D_AUTO_DRAFT_PASS" if args.auto_draft else "MOSAIC_M13D_CATALOG_JOURNAL_PASS" if light and draft else "MOSAIC_M13D_UNSAVED_DRAFT_PASS" if draft else "MOSAIC_M13D_SAVED_RECOVERY_PASS",name,flush=True)
             return
         if args.film_recovery:
             require(status()==("home",{}),"fresh installed Film recovery session")
@@ -458,8 +468,7 @@ def main():
             require(ask("edit")[-2:]==["1","1"] and ask("probe")[0]=="redo","actual native Film timeline marker")
             if args.draft_recovery:
                 require(ask("state")[-2]=="1","actual dirty Film source")
-                click("ui_photo_draft")
-                wait(lambda:read("ui-draft-status")=="protected\n","Film native draft")
+                protect_draft()
                 copies=list(base.glob("qa-film-draft-*/*.fcproj"))
                 require(len(copies)==1,"single Film draft")
                 checkpoint=copies[0];original=base/"filmcraft"/checkpoint.name
@@ -511,7 +520,7 @@ def main():
             require(read("filmcraft-2/exit")=="clean\n","fresh Film clean exit")
             click("ui_exit_preview",terminal=True)
             require(original.read_bytes()==payload and checkpoint.read_bytes()==payload and recovered.read_bytes()==payload and fresh_saved.read_bytes()==fresh_bytes,"all Film files retained after host exit")
-            print("MOSAIC_M13D_FILM_UNSAVED_DRAFT_PASS" if args.draft_recovery else "MOSAIC_M13D_FILM_SAVED_RECOVERY_PASS",flush=True)
+            print("MOSAIC_M13D_AUTO_DRAFT_PASS filmcraft" if args.auto_draft else "MOSAIC_M13D_FILM_UNSAVED_DRAFT_PASS" if args.draft_recovery else "MOSAIC_M13D_FILM_SAVED_RECOVERY_PASS",flush=True)
             return
         if args.host_crash_source:
             require(status()==("home",{}),"fresh crash source host")

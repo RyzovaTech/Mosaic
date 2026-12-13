@@ -221,3 +221,16 @@ timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/pyth
 grep -Fx MOSAIC_M13D_FILM_UNSAVED_DRAFT_PASS "$scratch/qa-film-draft.log"
 timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-light-journal" --qa-package "$scratch/qa-install" --qa-commit "$commit" --remaining-recovery lightcraft --draft-recovery 2>&1 | tee "$scratch/qa-light-journal.log"
 grep -Fx "MOSAIC_M13D_CATALOG_JOURNAL_PASS lightcraft" "$scratch/qa-light-journal.log"
+
+# D.6: automatic opt-in capture through actual installed host, separately from
+# all explicit recovery gates. No direct driver request to trigger capture.
+for engine in photocraft filmcraft vectorcraft effectcraft designcraft pdfcraft lightcraft; do
+  mkdir -m 700 "$scratch/qa-auto-$engine"
+  case "$engine" in
+    photocraft) mode=(--photo-draft);;
+    filmcraft) mode=(--film-recovery --draft-recovery);;
+    *) mode=(--remaining-recovery "$engine" --draft-recovery);;
+  esac
+  timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-auto-$engine" --qa-package "$scratch/qa-install" --qa-commit "$commit" "${mode[@]}" --auto-draft 2>&1 | tee "$scratch/qa-auto-$engine.log"
+  grep -Fx "MOSAIC_M13D_AUTO_DRAFT_PASS $engine" "$scratch/qa-auto-$engine.log"
+done
