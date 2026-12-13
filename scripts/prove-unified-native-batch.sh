@@ -242,3 +242,13 @@ grep -Fx MOSAIC_M13D_ACTUAL_DIRTY_HOST_CRASH_PASS "$scratch/qa-host-draft-crash.
 timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-host-draft-restart" --qa-package "$scratch/qa-install" --qa-commit "$commit" --host-crash-recover "$scratch/qa-host-draft-crash" --host-crash-draft 2>&1 | tee "$scratch/qa-host-draft-restart.log"
 grep -Fx MOSAIC_M13D_RESTART_DRAFT_ADMITTED "$scratch/qa-host-draft-restart/host.log"
 grep -Fx MOSAIC_M13D_HOST_RESTART_DRAFT_PASS "$scratch/qa-host-draft-restart.log"
+
+# D.7.2: all remaining engines, separately crashed and recovered installed hosts.
+for engine in filmcraft vectorcraft effectcraft designcraft pdfcraft lightcraft; do
+  old="$scratch/qa-host-draft-$engine-old"; new="$scratch/qa-host-draft-$engine-new"
+  mkdir -m 700 "$old" "$new"
+  timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$old" --qa-package "$scratch/qa-install" --qa-commit "$commit" --host-crash-source --host-crash-draft --host-draft-engine "$engine" 2>&1 | tee "$old.log"
+  grep -Fx "MOSAIC_M13D_NATIVE_HOST_DRAFT_CRASH_PASS $engine" "$old.log"
+  timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$new" --qa-package "$scratch/qa-install" --qa-commit "$commit" --host-crash-recover "$old" --host-crash-draft --host-draft-engine "$engine" 2>&1 | tee "$new.log"
+  grep -Fx "MOSAIC_M13D_NATIVE_HOST_DRAFT_RESTART_PASS $engine" "$new.log"
+done

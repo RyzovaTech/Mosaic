@@ -151,8 +151,21 @@ impl Host{
                 Some((0,source))
             }else{publish_observation(&dir,"ui-recovery-status","refused\n");None}
         }else{None};
+        let mut film_recovery=None;let mut other_recovery=Vec::new();
+        if dir.join("qa-preview").is_file(){
+            for (w,kind,leaf) in [(Workspace::Film,"film","recovery.fcproj"),(Workspace::Vector,"vectorcraft","recovery.vectorcraft"),(Workspace::Effects,"effectcraft","recovery.ecproj"),(Workspace::Design,"designcraft","recovery.designcraft"),(Workspace::Pdf,"pdfcraft","recovery.pdf"),(Workspace::Light,"lightcraft","catalog.snap")]{
+                if restart_kind.as_deref()!=Some(format!("{kind}-draft").as_str()){continue;}
+                let source=dir.join(format!("qa-{kind}-draft-restart")).join(leaf);
+                let valid=fs::symlink_metadata(&source).is_ok_and(|m|m.is_file()&&m.len()>0&&m.len()<=128*1024*1024)
+                    &&(w!=Workspace::Light||fs::symlink_metadata(source.with_file_name("catalog.log")).is_ok_and(|m|m.is_file()&&m.len()>0&&m.len()<=128*1024*1024));
+                if valid{
+                    if w==Workspace::Film{film_recovery=Some((0,source));}else{other_recovery.push((w,0,source));}
+                    publish_observation(&dir,&format!("ui-{}-recovery-status",if w==Workspace::Film{"film"}else{slug(w)}),"available\n");
+                }
+            }
+        }
         Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
-            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),import_picker:false,os_dialog:None,photo_recovery,film_recovery:None,other_recovery:Vec::new(),recover_light_start:false,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
+            peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),import_picker:false,os_dialog:None,photo_recovery,film_recovery,other_recovery,recover_light_start:false,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
     fn open(&mut self,w:Workspace){
@@ -621,13 +634,19 @@ impl Host{
                                 let copy=if pending.w==Workspace::Light{
                                     copy_preview_catalog_journal(&p.dir.join(&name),&folder,128*1024*1024)?
                                 }else{copy_preview_native(pending.w,&p.dir,&folder,&name,&name,128*1024*1024)?};
-                                // Photo draft restart is admitted only with a distinct durable receipt.
-                                if pending.w==Workspace::Photo{
+                                // Distinct durable receipts for explicit restart admission.
+                                {
                                     use std::io::Write;
                                     let mut options=fs::OpenOptions::new();options.write(true).create_new(true);
                                     #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;options.mode(0o600);}
                                     let mut receipt=options.open(folder.join("draft.ready"))?;
-                                    writeln!(receipt,"MOSAIC_PHOTO_DRAFT 1 {name} {}",fs::metadata(&copy)?.len())?;
+                                    if pending.w==Workspace::Photo{
+                                        writeln!(receipt,"MOSAIC_PHOTO_DRAFT 1 {name} {}",fs::metadata(&copy)?.len())?;
+                                    }else if pending.w==Workspace::Light{
+                                        writeln!(receipt,"MOSAIC_NATIVE_DRAFT 1 {kind} catalog.snap {} {}",fs::metadata(&copy)?.len(),fs::metadata(folder.join("catalog.log"))?.len())?;
+                                    }else{
+                                        writeln!(receipt,"MOSAIC_NATIVE_DRAFT 1 {kind} {name} {}",fs::metadata(&copy)?.len())?;
+                                    }
                                     receipt.sync_all()?;
                                 }
                                 fs::File::open(&folder)?.sync_all()?;
@@ -1509,6 +1528,10 @@ impl eframe::App for Host{
                         }
                     }
                 }
+                if self.peers.is_empty()&&self.other_recovery.iter().any(|(w,g,_)|*w==Workspace::Light&&*g==0){
+                    let r=ui.button("Start new catalog from previous session journal");record(&mut layout,"ui_recover_light",&r,ppp);
+                    if r.clicked(){recover_light=true;}
+                }
                 if !self.project_message.is_empty(){ui.label(&self.project_message);}
                 }
             }
@@ -1525,7 +1548,8 @@ impl eframe::App for Host{
         });
         if self.pending.is_none(){
             // The retry button lives in the content panel rather than the tab strip.
-            if recover_light&&self.active()==Some(Workspace::Light)&&self.faults.iter().any(|(w,_)|*w==Workspace::Light){
+            if recover_light&&((self.active()==Some(Workspace::Light)&&self.faults.iter().any(|(w,_)|*w==Workspace::Light))
+                ||(self.active().is_none()&&self.peers.is_empty()&&self.other_recovery.iter().any(|(w,g,_)|*w==Workspace::Light&&*g==0))){
                 self.recover_light_start=true;
                 self.open(Workspace::Light);
                 self.recover_light_start=false;

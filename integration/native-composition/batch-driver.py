@@ -34,8 +34,10 @@ def main():
     parser.add_argument("--film-recovery",action="store_true")
     parser.add_argument("--host-crash-source",action="store_true")
     parser.add_argument("--host-crash-draft",action="store_true")
+    parser.add_argument("--host-draft-engine",choices=("filmcraft","vectorcraft","effectcraft","designcraft","pdfcraft","lightcraft"))
     parser.add_argument("--host-crash-recover",type=pathlib.Path)
     args=parser.parse_args()
+    require(not args.host_draft_engine or args.host_crash_draft,"native engine requires host draft mode")
     require(not args.host_crash_draft or args.host_crash_source or args.host_crash_recover,"host draft mode requires crash source or recovery")
     require(not args.auto_draft or args.photo_draft or args.draft_recovery,"automatic mode requires draft recovery")
     require(not args.draft_recovery or (args.film_recovery or args.remaining_recovery in ("designcraft","pdfcraft","vectorcraft","effectcraft","lightcraft")),"draft mode requires supported recovery mode")
@@ -61,7 +63,14 @@ def main():
         command=["/usr/bin/python3",str(package/"launch.py"),"launch","--package",str(package),"--session",str(base),"--commit",args.qa_commit,"--acknowledge-internal"]
         if args.host_crash_recover:
             old=args.host_crash_recover.resolve(strict=True)
-            if args.host_crash_draft:
+            if args.host_draft_engine:
+                kind="film" if args.host_draft_engine=="filmcraft" else args.host_draft_engine
+                candidates=list(old.glob("qa-"+kind+"-draft-*/draft.ready"))
+                require(len(candidates)==1,"explicit native source receipt")
+                receipt=candidates[0].read_text().split()
+                require(len(receipt)==(6 if kind=="lightcraft" else 5) and receipt[:3]==["MOSAIC_NATIVE_DRAFT","1",kind],"typed native receipt")
+                relative=pathlib.Path(candidates[0].parent.name)/receipt[3]
+            elif args.host_crash_draft:
                 candidates=list(old.glob("qa-photo-draft-*/draft.ready"))
                 require(len(candidates)==1,"explicit single source draft receipt")
                 receipt=candidates[0].read_text().split()
@@ -530,6 +539,80 @@ def main():
             click("ui_exit_preview",terminal=True)
             require(original.read_bytes()==payload and checkpoint.read_bytes()==payload and recovered.read_bytes()==payload and fresh_saved.read_bytes()==fresh_bytes,"all Film files retained after host exit")
             print("MOSAIC_M13D_AUTO_DRAFT_PASS filmcraft" if args.auto_draft else "MOSAIC_M13D_FILM_UNSAVED_DRAFT_PASS" if args.draft_recovery else "MOSAIC_M13D_FILM_SAVED_RECOVERY_PASS",flush=True)
+            return
+        if args.host_draft_engine:
+            name=args.host_draft_engine;film=name=="filmcraft";light=name=="lightcraft";design=name=="designcraft"
+            kind="film" if film else name
+            ext={"filmcraft":".fcproj","vectorcraft":".vectorcraft","effectcraft":".ecproj","designcraft":".designcraft","pdfcraft":".pdf","lightcraft":".snap"}[name]
+            key="ui-"+kind+"-recovery-status"
+            (base/"qa-lifecycle-fixture").write_text("private host draft recovery\n")
+            def observed(folder):
+                if film:return ask("probe")[0].encode()
+                require(ask("recovery_evidence")[0]=="recovery_observed","actual native content")
+                ticket=(folder/"recovery-evidence").read_text().strip()
+                require(ticket.isdecimal(),"native evidence ticket")
+                return (folder/("recovery-evidence-"+ticket+".bin")).read_bytes()
+            require(status()==("home",{}),"fresh installed host")
+            if args.host_crash_source:
+                open_editor(name)
+                if film:require(ask("edit")[-2:]==["1","1"],"actual Film edit")
+                else:require(ask("m1_edit")[0]=="m1_edited","actual native edit")
+                require(ask("probe")[0]=="redo","edited native content")
+                source=observed(base/name)
+                (base/"qa-host-native-evidence.bin").write_bytes(source)
+                protect_draft()
+                receipts=list(base.glob("qa-"+kind+"-draft-*/draft.ready"))
+                require(len(receipts)==1,"durable typed receipt")
+                leaf=receipts[0].read_text().split()[3]
+                cp=receipts[0].parent/leaf;payload=cp.read_bytes()
+                require(payload and observed(base/name)==source,"native content preserved")
+                if not light:require(ask("state")[-2]=="1","dirty source remains unsaved")
+                journal=(cp.parent/"catalog.log").read_bytes() if light else None
+                os.killpg(proc.pid,signal.SIGKILL)
+                require(proc.wait(timeout=15)==-signal.SIGKILL,"actual host and peer process group loss")
+                require(not (base/"exit").exists() and not (base/name/"exit").exists(),"no false clean exit")
+                require(cp.read_bytes()==payload and (not light or (cp.parent/"catalog.log").read_bytes()==journal),"confirmed source retained")
+                print("MOSAIC_M13D_NATIVE_HOST_DRAFT_CRASH_PASS",name,flush=True)
+                return
+            require(read(key)=="available\n","explicit launcher admission")
+            staged=base/("qa-"+kind+"-draft-restart")
+            require((staged/("catalog.snap" if light else "recovery"+ext)).read_bytes()==checkpoint_bytes,"exact admitted copy")
+            if light:
+                journal=(checkpoint.parent/"catalog.log").read_bytes()
+                require((staged/"catalog.log").read_bytes()==journal,"exact admitted journal")
+                click("ui_recover_light")
+                wait(lambda:status()[1].get(name,(0,0,0))[2]==1,"explicit new catalog",seconds=110)
+                require((base/name/"recovered-catalog").is_file(),"new catalog admission")
+            else:
+                open_editor(name)
+                if film:require(ask("probe")[0]=="undo","fresh marker-free Film")
+                else:require(ask("m1_edit")[0]=="m1_edited","fresh dirty native document")
+                before=observed(base/name)
+                action="ui_recover_film" if film else "ui_recover_other"
+                click(action);wait(lambda:read(key)=="copied\n","explicit native recovery copy")
+                recovered=base/name/("recovered"+ext)
+                require(recovered.read_bytes()==checkpoint_bytes and observed(base/name)==before,"copy preserves current content")
+                click(action);wait(lambda:read(key)=="exists\n","collision refused")
+                if ask("state")[-2]=="1":
+                    click("ui_file_open");click("ui_file_choice_"+recovered.name);click("ui_file_confirm")
+                    wait(lambda:read("ui-file-status")=="dirty\n","dirty reopen refused")
+                if design:require(ask("m1_save")[0]=="m1_saved","fresh Design saved separately")
+                else:
+                    click("ui_file_save");click("ui_file_confirm")
+                    wait(lambda:read("ui-file-status")=="saved\n","separate fresh native save")
+                click("ui_file_open");click("ui_file_choice_"+recovered.name);click("ui_file_confirm")
+                wait(lambda:read("ui-file-status")=="opened\n","actual native reopen")
+            require(observed(base/name)==(old/"qa-host-native-evidence.bin").read_bytes(),"exact native recovery evidence")
+            require(ask("state")[-2]=="0","recovered native clean state")
+            if name in ("vectorcraft","designcraft","pdfcraft"):
+                click("ui_close_document");wait(lambda:read("ui-document-close-status")=="closed\n","native document close")
+            click("ui_close_workspace")
+            wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","native workspace close")
+            require(read(name+"/exit")=="clean\n","clean new peer exit")
+            click("ui_exit_preview",terminal=True)
+            require(checkpoint.read_bytes()==checkpoint_bytes and not (old/"exit").exists(),"old source retained")
+            if light:require((checkpoint.parent/"catalog.log").read_bytes()==journal,"source journal retained")
+            print("MOSAIC_M13D_NATIVE_HOST_DRAFT_RESTART_PASS",name,flush=True)
             return
         if args.host_crash_source:
             require(status()==("home",{}),"fresh crash source host")

@@ -135,12 +135,48 @@ def admit_restart_photo(source,session,commit,checkpoint):
         finally:os.close(fd)
     print("MOSAIC_M13D_RESTART_DRAFT_ADMITTED" if draft else "MOSAIC_M13D_RESTART_CHECKPOINT_ADMITTED",flush=True)
     return "photo-draft" if draft else "1"
+DRAFT_EXTENSIONS={"film":"fcproj","vectorcraft":"vectorcraft","effectcraft":"ecproj","designcraft":"designcraft","pdfcraft":"pdf","lightcraft":"snap"}
+def admit_restart_native(source,session,commit,checkpoint):
+    require(source.is_absolute() and source.resolve(strict=True)==source and session.resolve(strict=True)==session
+            and source!=session and source.parent==session.parent,"separate canonical sibling sessions required")
+    private_dir(source);private_dir(session)
+    regular(source/"qa-preview",256)
+    require((source/"qa-preview").read_text()=="internal synthetic preview only\n"+commit+"\n","same-revision preview source required")
+    require(not os.path.lexists(source/"exit"),"clean or ambiguous source exit not admitted")
+    identity=re.fullmatch(r"qa-(film|vectorcraft|effectcraft|designcraft|pdfcraft|lightcraft)-draft-([1-9][0-9]{0,19})-([1-9][0-9]{0,19})",checkpoint)
+    require(identity is not None,"invalid native draft identifier")
+    kind=identity[1];folder=source/checkpoint;private_dir(folder)
+    receipt=folder/"draft.ready";regular(receipt,256)
+    name="catalog.snap" if kind=="lightcraft" else f"draft-{identity[3]}.{DRAFT_EXTENSIONS[kind]}"
+    pattern=r"MOSAIC_NATIVE_DRAFT 1 "+kind+" "+re.escape(name)+r" ([1-9][0-9]{0,8})"
+    if kind=="lightcraft":pattern+=r" ([1-9][0-9]{0,8})"
+    record=re.fullmatch(pattern+r"\n",receipt.read_text())
+    require(record is not None,"invalid native draft receipt")
+    sizes=[int(x) for x in record.groups()]
+    require(sum(sizes)<=128*1024*1024,"draft total exceeds bound")
+    pairs=[(name,"catalog.snap" if kind=="lightcraft" else "recovery."+DRAFT_EXTENSIONS[kind],sizes[0])]
+    if kind=="lightcraft":pairs.append(("catalog.log","catalog.log",sizes[1]))
+    for leaf,_,size in pairs:require(regular(folder/leaf,128*1024*1024).st_size==size,"draft length mismatch")
+    destdir=session/f"qa-{kind}-draft-restart";destdir.mkdir(mode=0o700)
+    for leaf,target,size in pairs:
+        src=folder/leaf;dest=destdir/target
+        with src.open("rb") as reader,dest.open("xb") as writer:
+            data=reader.read(size+1);require(len(data)==size,"draft changed during read")
+            writer.write(data);writer.flush();os.fsync(writer.fileno())
+        dest.chmod(0o600)
+        require(digest(dest)==digest(src) and regular(src,128*1024*1024).st_size==size,"draft changed during transfer")
+    for directory in (destdir,session):
+        fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+    print("MOSAIC_M13D_NATIVE_RESTART_DRAFT_ADMITTED "+kind,flush=True)
+    return kind+"-draft"
 def launch(package,session,commit,recover_from=None,recover_checkpoint=None):
     check(package,commit)
     require(sys.platform=="linux" and platform.machine()=="x86_64","Linux x86-64 only")
     require(os.environ.get("DISPLAY") and os.environ.get("MOSAIC_PRIVATE_XVFB")=="1","authorized isolated X11 display required (run xvfb-run or approved private GUI session)")
     private_dir(session)
-    require(not any(os.path.lexists(session/n) for n in ("root","request","reply","exit","qa-preview","launch-profile","qa-photo-restart","qa-photo-draft-restart",*TARGETS[1:])),"fresh synthetic session required")
+    require(not any(os.path.lexists(session/n) for n in ("root","request","reply","exit","qa-preview","launch-profile","qa-photo-restart","qa-photo-draft-restart",*(f"qa-{kind}-draft-restart" for kind in DRAFT_EXTENSIONS),*TARGETS[1:])),"fresh synthetic session required")
     require((recover_from is None)==(recover_checkpoint is None),"both explicit recovery arguments required")
     # Trusted locally staged binaries only; ldd is not a sandbox or signature check.
     for t in TARGETS:
@@ -150,7 +186,8 @@ def launch(package,session,commit,recover_from=None,recover_checkpoint=None):
     env=dict(os.environ,HOME=str(profile),MOSAIC_BATCH_DIR=str(session),MOSAIC_PEER_BIN_DIR=str(package/"bin"),WGPU_BACKEND="vulkan")
     for key in ("WAYLAND_DISPLAY","MOSAIC_FIXTURE_AUTO_RESTORE","MOSAIC_QA_RESTART_RECOVERY"):env.pop(key,None)
     if recover_from is not None:
-        env["MOSAIC_QA_RESTART_RECOVERY"]=admit_restart_photo(recover_from,session,commit,recover_checkpoint)
+        admit=admit_restart_photo if recover_checkpoint.startswith("qa-photo-") else admit_restart_native
+        env["MOSAIC_QA_RESTART_RECOVERY"]=admit(recover_from,session,commit,recover_checkpoint)
     for key,name in (("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_CACHE_HOME","cache"),("XDG_STATE_HOME","state"),("TMPDIR","tmp")):
         path=profile/name;path.mkdir(mode=0o700);env[key]=str(path)
     with (session/"qa-preview").open("x") as f:
