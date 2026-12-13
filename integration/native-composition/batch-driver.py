@@ -27,6 +27,7 @@ def main():
     parser.add_argument("--link-only",action="store_true")
     parser.add_argument("--qa-package",type=pathlib.Path)
     parser.add_argument("--qa-commit")
+    parser.add_argument("--managed-x11",action="store_true")
     parser.add_argument("--remaining-recovery",choices=("vectorcraft","effectcraft","designcraft","pdfcraft","lightcraft"))
     parser.add_argument("--draft-recovery",action="store_true")
     parser.add_argument("--auto-draft",action="store_true")
@@ -37,6 +38,7 @@ def main():
     parser.add_argument("--host-draft-engine",choices=("filmcraft","vectorcraft","effectcraft","designcraft","pdfcraft","lightcraft"))
     parser.add_argument("--host-crash-recover",type=pathlib.Path)
     args=parser.parse_args()
+    require(not args.managed_x11 or (args.qa_package and not (args.host_crash_source or args.host_crash_recover or args.photo_draft or args.film_recovery or args.remaining_recovery)),"managed X11 requires dedicated installed preview")
     require(not args.host_draft_engine or args.host_crash_draft,"native engine requires host draft mode")
     require(not args.host_crash_draft or args.host_crash_source or args.host_crash_recover,"host draft mode requires crash source or recovery")
     require(not args.auto_draft or args.photo_draft or args.draft_recovery,"automatic mode requires draft recovery")
@@ -84,6 +86,17 @@ def main():
             checkpoint=old/relative
             checkpoint_bytes=checkpoint.read_bytes()
             command+=["--recover-from",str(old),"--recover-checkpoint",relative.parts[0]]
+    if args.managed_x11:
+        command+=["--managed-x11"]
+        probe_display=display.Display()
+        deadline=time.monotonic()+15
+        wm_atom=probe_display.intern_atom("_NET_SUPPORTING_WM_CHECK")
+        while time.monotonic()<deadline:
+            prop=probe_display.screen().root.get_full_property(wm_atom,X.AnyPropertyType)
+            if prop and len(prop.value)==1 and prop.value[0]:break
+            time.sleep(.1)
+        else:raise RuntimeError("managed X11 window manager not ready")
+        probe_display.close()
     proc=subprocess.Popen(command,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
     d=display.Display();root=d.screen().root;seq=0
     def wait(fn,label,seconds=30,allow_exit=False):
@@ -126,7 +139,7 @@ def main():
             frame=chrome_frame()
             return frame if frame and frame[0]>initial[0] and layout_position(name)==pos else None
         settled=wait(stable,"stable chrome layout "+name,seconds=10)
-        x,y=pos;g=host.get_geometry()
+        x,y=pos;g=root.translate_coords(host,0,0) if args.managed_x11 else host.get_geometry()
         xtest.fake_input(d,X.MotionNotify,x=g.x+x,y=g.y+y);d.sync()
         def moved():
             frame=chrome_frame()
@@ -183,7 +196,18 @@ def main():
         name,peers=status()
         require(name==active,f"unexpected active {name}")
         top=[w.id for w in root.query_tree().children if w.get_attributes().map_state==X.IsViewable]
-        require(top==[host.id],f"unexpected top-level windows {top}")
+        if args.managed_x11:
+            frame=host.query_tree().parent
+            require(frame.id!=root.id,"actual window manager reparenting required")
+            for _ in range(16):
+                parent=frame.query_tree().parent
+                if parent.id==root.id:break
+                frame=parent
+            else:raise RuntimeError("invalid managed host ancestry")
+            require(frame.id in top,"managed host frame viewable")
+            for xid,slot,_ in peers.values():
+                require(xid not in top and slot not in top,"editor escaped managed host")
+        else:require(top==[host.id],f"unexpected top-level windows {top}")
         for n,(xid,slot,ready) in peers.items():
             require(ready and xid,"peer not ready")
             child=d.create_resource_object("window",xid);parent=d.create_resource_object("window",slot)
@@ -214,7 +238,7 @@ def main():
     def pointer_and_keys(name):
         state=ask("state");require(state[0]=="state","missing state")
         before_pointer,before_keys=int(state[2]),int(state[3])
-        xid,slot,_=status()[1][name];g=host.get_geometry();s=d.create_resource_object("window",slot).get_geometry()
+        xid,slot,_=status()[1][name];g=root.translate_coords(host,0,0) if args.managed_x11 else host.get_geometry();s=d.create_resource_object("window",slot).get_geometry()
         xtest.fake_input(d,X.MotionNotify,x=g.x+s.x+min(400,s.width//2),y=g.y+s.y+min(300,s.height//2))
         d.sync()
         wait(lambda:int(ask("state")[2])>before_pointer,name+" pointer",seconds=15)
@@ -308,6 +332,40 @@ def main():
         # The host publishes layout during its first frame, before the X11 window is mapped.
         # Wait for the real mapping acknowledgment, not merely a metadata record.
         wait(lambda:host.get_attributes().map_state==X.IsViewable,"viewable Rust host before any topology assertion")
+        if args.managed_x11:
+            wait(lambda:host.query_tree().parent.id!=root.id,"window manager reparented host")
+            subprocess.run(["xdotool","windowactivate","--sync",str(host.id)],check=True,timeout=10)
+            topology("home")
+            open_editor("photocraft");pointer_and_keys("photocraft")
+            require(ask("edit")[-2:]==["1","1"],"actual Photo edit")
+            open_editor("filmcraft");pointer_and_keys("filmcraft")
+            require(ask("edit")[-2:]==["1","1"],"actual Film edit")
+            select("photocraft");require(ask("state")[-2]=="1","Photo dirty state survives managed switching")
+            select("filmcraft");require(ask("state")[-2]=="1","Film dirty state survives managed switching")
+            # Another real X11 client takes focus. Mosaic must not reclaim it
+            # merely because an inactive peer exits or focus is pending.
+            other=root.create_window(20,20,240,120,0,X.CopyFromParent,X.InputOutput,X.CopyFromParent,background_pixel=0x334455)
+            other.set_wm_name("Mosaic managed focus control");other.map();d.sync()
+            wait(lambda:other.get_attributes().map_state==X.IsViewable,"unrelated managed window")
+            subprocess.run(["xdotool","windowactivate","--sync",str(other.id)],check=True,timeout=10)
+            wait(lambda:d.get_input_focus().focus.id==other.id,"external application focus")
+            time.sleep(.6)
+            require(d.get_input_focus().focus.id==other.id,"no unsolicited focus transfer")
+            other.destroy();d.sync()
+            subprocess.run(["xdotool","windowactivate","--sync",str(host.id)],check=True,timeout=10)
+            # Visible tab action explicitly restores native focus.
+            click("tab_photocraft");wait(lambda:status()[0]=="photocraft","managed reactivation");time.sleep(.3);topology("photocraft")
+            for name in ("photocraft","filmcraft"):
+                if status()[0]!=name:select(name)
+                click("ui_file_save");click("ui_file_confirm")
+                wait(lambda:read("ui-file-status")=="saved\n","managed native save "+name)
+                if name=="photocraft":
+                    click("ui_close_document");wait(lambda:read("ui-document-close-status")=="closed\n","managed Photo close")
+                click("ui_close_workspace");wait(lambda:name not in status()[1] and read("ui-close-status")=="closed\n","managed peer close")
+                require(read(name+"/exit")=="clean\n","native clean exit")
+            click("ui_exit_preview",terminal=True)
+            print("MOSAIC_M13E_MANAGED_X11_NATIVE_PASS",flush=True)
+            return
         if args.photo_draft:
             (base/"qa-lifecycle-fixture").write_text("private Photo draft evidence only\n")
             def pixels(folder):

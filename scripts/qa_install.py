@@ -171,7 +171,7 @@ def admit_restart_native(source,session,commit,checkpoint):
         finally:os.close(fd)
     print("MOSAIC_M13D_NATIVE_RESTART_DRAFT_ADMITTED "+kind,flush=True)
     return kind+"-draft"
-def launch(package,session,commit,recover_from=None,recover_checkpoint=None):
+def launch(package,session,commit,recover_from=None,recover_checkpoint=None,managed_x11=False):
     check(package,commit)
     require(sys.platform=="linux" and platform.machine()=="x86_64","Linux x86-64 only")
     require(os.environ.get("DISPLAY") and os.environ.get("MOSAIC_PRIVATE_XVFB")=="1","authorized isolated X11 display required (run xvfb-run or approved private GUI session)")
@@ -184,7 +184,8 @@ def launch(package,session,commit,recover_from=None,recover_checkpoint=None):
         require("not found" not in result.stdout,"missing runtime dependency: "+t)
     profile=session/"launch-profile";profile.mkdir(mode=0o700)
     env=dict(os.environ,HOME=str(profile),MOSAIC_BATCH_DIR=str(session),MOSAIC_PEER_BIN_DIR=str(package/"bin"),WGPU_BACKEND="vulkan")
-    for key in ("WAYLAND_DISPLAY","MOSAIC_FIXTURE_AUTO_RESTORE","MOSAIC_QA_RESTART_RECOVERY"):env.pop(key,None)
+    for key in ("WAYLAND_DISPLAY","MOSAIC_FIXTURE_AUTO_RESTORE","MOSAIC_QA_RESTART_RECOVERY","MOSAIC_MANAGED_X11"):env.pop(key,None)
+    if managed_x11:env["MOSAIC_MANAGED_X11"]="1"
     if recover_from is not None:
         admit=admit_restart_photo if recover_checkpoint.startswith("qa-photo-") else admit_restart_native
         env["MOSAIC_QA_RESTART_RECOVERY"]=admit(recover_from,session,commit,recover_checkpoint)
@@ -208,11 +209,12 @@ def main():
         if mode=="stage":q.add_argument("--bins",type=Path,required=True)
         if mode=="launch":
             q.add_argument("--session",type=Path,required=True)
+            q.add_argument("--managed-x11",action="store_true",help="explicit isolated EWMH window-manager preview")
             q.add_argument("--recover-from",type=Path,help="explicit stopped private synthetic source session")
             q.add_argument("--recover-checkpoint",help="explicit acknowledged checkpoint directory name")
     a=p.parse_args()
     package=a.package.absolute()
     if a.mode=="stage":stage(a.bins.absolute(),package,a.commit)
     elif a.mode=="check":check(package,a.commit);print("MOSAIC_M13_LOCAL_INTEGRITY_PASS")
-    else:launch(package,a.session.absolute(),a.commit,a.recover_from.absolute() if a.recover_from else None,a.recover_checkpoint)
+    else:launch(package,a.session.absolute(),a.commit,a.recover_from.absolute() if a.recover_from else None,a.recover_checkpoint,a.managed_x11)
 if __name__=="__main__":main()
