@@ -103,18 +103,23 @@ def admit_restart_photo(source,session,commit,checkpoint):
     regular(source/"qa-preview",256)
     require((source/"qa-preview").read_text()=="internal synthetic preview only\n"+commit+"\n","same-revision preview source required")
     require(not os.path.lexists(source/"exit"),"clean or ambiguous source exit not admitted")
-    require(re.fullmatch(r"qa-photo-checkpoint-[1-9][0-9]{0,19}-[1-9][0-9]{0,19}",checkpoint) is not None,"invalid checkpoint identifier")
+    identity=re.fullmatch(r"qa-photo-(checkpoint|draft)-([1-9][0-9]{0,19})-([1-9][0-9]{0,19})",checkpoint)
+    require(identity is not None,"invalid checkpoint identifier")
+    draft=identity[1]=="draft"
     folder=source/checkpoint
     private_dir(folder)
-    regular(folder/"checkpoint.ready",256)
-    record=(folder/"checkpoint.ready").read_text()
-    match=re.fullmatch(r"MOSAIC_PHOTO_CHECKPOINT 1 ([A-Za-z0-9_-]{1,73}\.pcraft) ([1-9][0-9]{0,8})\n",record)
+    receipt=folder/("draft.ready" if draft else "checkpoint.ready")
+    regular(receipt,256)
+    record=receipt.read_text()
+    kind="MOSAIC_PHOTO_DRAFT" if draft else "MOSAIC_PHOTO_CHECKPOINT"
+    match=re.fullmatch(kind+r" 1 ([A-Za-z0-9_-]{1,73}\.pcraft) ([1-9][0-9]{0,8})\n",record)
     require(match is not None,"invalid checkpoint receipt")
     name,size=match[1],int(match[2])
+    if draft:require(name==f"draft-{identity[3]}.pcraft","draft receipt sequence mismatch")
     payload=folder/name
     before=regular(payload,128*1024*1024)
     require(before.st_size==size,"checkpoint length mismatch")
-    destdir=session/"qa-photo-restart";destdir.mkdir(mode=0o700)
+    destdir=session/("qa-photo-draft-restart" if draft else "qa-photo-restart");destdir.mkdir(mode=0o700)
     dest=destdir/"recovery.pcraft"
     # No overwrite, no source mutation; validate exact copy in a trusted
     # directory. This is not protection against hostile same-user changes.
@@ -128,13 +133,14 @@ def admit_restart_photo(source,session,commit,checkpoint):
         fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY)
         try:os.fsync(fd)
         finally:os.close(fd)
-    print("MOSAIC_M13D_RESTART_CHECKPOINT_ADMITTED",flush=True)
+    print("MOSAIC_M13D_RESTART_DRAFT_ADMITTED" if draft else "MOSAIC_M13D_RESTART_CHECKPOINT_ADMITTED",flush=True)
+    return "photo-draft" if draft else "1"
 def launch(package,session,commit,recover_from=None,recover_checkpoint=None):
     check(package,commit)
     require(sys.platform=="linux" and platform.machine()=="x86_64","Linux x86-64 only")
     require(os.environ.get("DISPLAY") and os.environ.get("MOSAIC_PRIVATE_XVFB")=="1","authorized isolated X11 display required (run xvfb-run or approved private GUI session)")
     private_dir(session)
-    require(not any(os.path.lexists(session/n) for n in ("root","request","reply","exit","qa-preview","launch-profile","qa-photo-restart",*TARGETS[1:])),"fresh synthetic session required")
+    require(not any(os.path.lexists(session/n) for n in ("root","request","reply","exit","qa-preview","launch-profile","qa-photo-restart","qa-photo-draft-restart",*TARGETS[1:])),"fresh synthetic session required")
     require((recover_from is None)==(recover_checkpoint is None),"both explicit recovery arguments required")
     # Trusted locally staged binaries only; ldd is not a sandbox or signature check.
     for t in TARGETS:
@@ -144,8 +150,7 @@ def launch(package,session,commit,recover_from=None,recover_checkpoint=None):
     env=dict(os.environ,HOME=str(profile),MOSAIC_BATCH_DIR=str(session),MOSAIC_PEER_BIN_DIR=str(package/"bin"),WGPU_BACKEND="vulkan")
     for key in ("WAYLAND_DISPLAY","MOSAIC_FIXTURE_AUTO_RESTORE","MOSAIC_QA_RESTART_RECOVERY"):env.pop(key,None)
     if recover_from is not None:
-        admit_restart_photo(recover_from,session,commit,recover_checkpoint)
-        env["MOSAIC_QA_RESTART_RECOVERY"]="1"
+        env["MOSAIC_QA_RESTART_RECOVERY"]=admit_restart_photo(recover_from,session,commit,recover_checkpoint)
     for key,name in (("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_CACHE_HOME","cache"),("XDG_STATE_HOME","state"),("TMPDIR","tmp")):
         path=profile/name;path.mkdir(mode=0o700);env[key]=str(path)
     with (session/"qa-preview").open("x") as f:
