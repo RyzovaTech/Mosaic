@@ -121,7 +121,7 @@ impl Drop for Peer{
 }
 struct Pending{host_seq:u64,peer_seq:u64,w:Workspace,op:String,deadline:Instant,reply:Option<String>}
 struct Host{
-    conn:RustConnection,root:u32,window:u32,dir:PathBuf,bins:PathBuf,
+    conn:RustConnection,root:u32,window:u32,dir:PathBuf,bins:PathBuf,managed_x11:bool,
     chrome:Chrome,surfaces:SurfaceRegistry,attempts:Attempts,peers:Vec<Peer>,faults:Vec<(Workspace,String)>,chooser:bool,
     region:Region,focus_needed:bool,last_request:u64,pending:Option<Pending>,quitting:bool,
     saved:SessionManifest,restore_queue:Vec<Workspace>,restore_active:Option<Workspace>,restore_running:bool,
@@ -140,7 +140,19 @@ impl Host{
         };
         let (conn,screen)=x11rb::connect(None).expect("connect private display");
         let root=conn.setup().roots[screen].root;
-        assert_eq!(conn.query_tree(window).unwrap().reply().unwrap().parent,root,"private display without window manager required");
+        let managed_x11=dir.join("qa-preview").is_file()&&std::env::var("MOSAIC_MANAGED_X11").as_deref()==Ok("1");
+        if managed_x11{
+            // Only the staged, explicitly admitted private mode may accept a
+            // reparenting window manager. The unmapped editor peers must still
+            // originate directly under the server root before attachment.
+            let atom=conn.intern_atom(true,b"_NET_SUPPORTING_WM_CHECK").unwrap().reply().unwrap().atom;
+            assert_ne!(atom,0,"managed preview requires EWMH window manager");
+            let property=conn.get_property(false,root,atom,AtomEnum::WINDOW,0,1).unwrap().reply().unwrap();
+            assert!(property.value32().and_then(|mut v|v.next()).is_some_and(|w|w!=0),"managed preview requires active window manager");
+            println!("MOSAIC_M13E_MANAGED_X11_ADMITTED");
+        }else{
+            assert_eq!(conn.query_tree(window).unwrap().reply().unwrap().parent,root,"private display without window manager required");
+        }
         publish(&dir,"root",&format!("{window}\n"));
         // Only the explicit private automatic-restore run admits this package.
         // Manifest metadata is never interpreted as unrestricted filesystem authority.
@@ -181,7 +193,7 @@ impl Host{
                 }
             }
         }
-        Self{conn,root,window,dir,bins,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
+        Self{conn,root,window,dir,bins,managed_x11,chrome:Chrome::new(&Workspace::ALL),surfaces:SurfaceRegistry::default(),attempts:Attempts::default(),
             peers:Vec::new(),faults:Vec::new(),chooser:false,region:Region{x:0,y:60,w:1280,h:760},focus_needed:false,last_request:0,pending:None,quitting:false,saved:SessionManifest::default(),restore_queue,restore_active,restore_running,project_mode:ProjectMode::Standalone,project_message:String::new(),link:None,navigator:None,about:None,reduce_motion:true,reveal_started:None,close_message:String::new(),file_picker:None,file_name:String::new(),import_picker:false,os_dialog:None,photo_recovery,film_recovery,other_recovery,recover_light_start:false,input_frame:0,split:None,low_resource:false,resource_sample:None,resource_text:String::new(),tabs_cache:None,output_open:false,history:History::default(),output_message:String::new(),output_count:0,restore_count:0,shelf:Shelf::default(),shelf_open:false,shelf_query:String::new(),shelf_filter:ShelfFilter::All,shelf_selected:None,palette:false,shelf_focus:false}
     }
     fn active(&self)->Option<Workspace>{match self.chrome.active(){Page::Home=>None,Page::Editor(w)=>Some(w)}}
@@ -353,7 +365,22 @@ impl Host{
             }
         }
     }
+    fn owns_x11_focus(&self)->bool{
+        // X11 special focus values (None/PointerRoot) and unrelated clients
+        // cannot authorize us to take focus. Bound the ancestor walk.
+        let Some(mut xid)=self.conn.get_input_focus().ok().and_then(|c|c.reply().ok()).map(|r|r.focus)else{return false;};
+        for _ in 0..16{
+            if xid==self.window{return true;}
+            if xid<=1||xid==self.root{return false;}
+            let Some(parent)=self.conn.query_tree(xid).ok().and_then(|c|c.reply().ok()).map(|r|r.parent)else{return false;};
+            if parent==xid{return false;}xid=parent;
+        }
+        false
+    }
     fn sync_surfaces(&mut self){
+        // Capture ownership before hiding a formerly focused peer. In managed
+        // mode an unrelated application must not lose its focus to Mosaic.
+        let may_focus=!self.managed_x11||self.owns_x11_focus();
         let active=self.active();let navigator_open=self.navigator.is_some()||self.shelf_open||self.output_open||self.file_picker.is_some()||self.import_picker;
         let split=self.split.and_then(|s|s.partition(self.region.w,self.region.h).map(|p|(s,self.region_part(p.first),self.region_part(p.second))));
         if self.split.is_some()&&split.is_none(){self.split=None;self.focus_needed=true;}
@@ -385,7 +412,7 @@ impl Host{
             if visible&&p.ready&&active==Some(p.w){focused=p.id;native_focus=Some(xid);}
         }
         self.surfaces.focus(focused).unwrap();
-        if self.focus_needed{
+        if self.focus_needed&&may_focus&&(!self.managed_x11||self.conn.get_window_attributes(self.window).ok().and_then(|c|c.reply().ok()).is_some_and(|r|r.map_state==MapState::VIEWABLE)){
             let blocked=active.is_none()||self.faults.iter().any(|(w,_)|Some(*w)==active);
             match focus_owner(active,self.chooser||navigator_open,blocked,native_focus.is_some()){
                 FocusOwner::Chrome=>{

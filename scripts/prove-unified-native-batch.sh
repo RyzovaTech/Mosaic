@@ -264,3 +264,14 @@ for engine in filmcraft vectorcraft effectcraft designcraft pdfcraft lightcraft;
   timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$new" --qa-package "$scratch/qa-install" --qa-commit "$commit" --host-crash-recover "$old" --host-crash-draft --host-draft-engine "$engine" 2>&1 | tee "$new.log"
   grep -Fx "MOSAIC_M13D_NATIVE_HOST_DRAFT_RESTART_PASS $engine" "$new.log"
 done
+
+# E.2: independently managed, isolated X11 display. Existing bare-Xvfb gates remain unchanged.
+mkdir -m 700 "$scratch/qa-managed-x11"
+timeout 300s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" bash -c '
+  openbox --sm-disable > "$4/openbox.log" 2>&1 &
+  wm=$!
+  trap "kill $wm 2>/dev/null || true" EXIT
+  /usr/bin/python3 "$1/integration/native-composition/batch-driver.py" "$2/host" "$2/bins" "$4" --qa-package "$2/qa-install" --qa-commit "$3" --managed-x11
+' _ "$root" "$scratch" "$commit" "$scratch/qa-managed-x11" 2>&1 | tee "$scratch/qa-managed-x11.log"
+grep -Fx MOSAIC_M13E_MANAGED_X11_ADMITTED "$scratch/qa-managed-x11/host.log"
+grep -Fx MOSAIC_M13E_MANAGED_X11_NATIVE_PASS "$scratch/qa-managed-x11.log"
