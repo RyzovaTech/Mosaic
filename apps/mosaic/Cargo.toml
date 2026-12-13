@@ -1,6 +1,6 @@
 [package]
 name = "mosaic"
-default-run = "mosaic"
+default-run = "mosaic-native-composition"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

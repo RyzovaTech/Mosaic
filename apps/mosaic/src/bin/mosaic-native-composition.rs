@@ -1,8 +1,25 @@
 //! Private native-composition acceptance shell. Not a user-file editor or shipping binary.
 #[cfg(not(target_os="linux"))]
-fn main(){eprintln!("Native composition experiment is Linux/X11 only.");}
+fn main(){eprintln!("Mosaic native preview currently requires an authorized isolated Linux/X11 session. The legacy worker shell is available explicitly as --bin mosaic.");std::process::exit(2);}
 #[cfg(target_os="linux")]
-fn main()->eframe::Result{linux::run()}
+fn main()->eframe::Result{
+    let args:Vec<_>=std::env::args_os().skip(1).collect();
+    if args.len()==1&&args[0]=="--help"{
+        println!("Mosaic — default native creative workspace (private synthetic QA only)");
+        println!("Use the documented staged launcher on an authorized isolated Linux/X11 display. See docs/m13-native-installation.md.");
+        println!("Legacy worker shell: cargo run -p mosaic --bin mosaic");
+        return Ok(());
+    }
+    let explicit=args.len()==1&&args[0]=="--private-native-composition";
+    let installed=args.is_empty()&&std::env::var_os("MOSAIC_BATCH_DIR").is_some_and(|p|std::path::PathBuf::from(p).join("qa-preview").is_file());
+    if !(explicit||installed)||std::env::var("MOSAIC_PRIVATE_XVFB").as_deref()!=Ok("1")
+        ||std::env::var_os("DISPLAY").is_none()||std::env::var_os("MOSAIC_BATCH_DIR").is_none()||std::env::var_os("MOSAIC_PEER_BIN_DIR").is_none(){
+        eprintln!("Mosaic native launch refused: authorized isolated synthetic session and trusted staged binaries required. Use the documented QA launcher; no public installer or real-file mode.");
+        std::process::exit(2);
+    }
+    println!("MOSAIC_M13E_NATIVE_ENTRY {}",if explicit{"explicit-fixture"}else{"default-installed"});
+    linux::run()
+}
 
 #[cfg(target_os="linux")]
 #[path="../branding.rs"] mod branding;
@@ -1649,7 +1666,7 @@ impl eframe::App for Host{
     }
 }
 pub fn run()->eframe::Result{
-    assert!(std::env::args().any(|a|a=="--private-native-composition"));
+    // main admits the explicit legacy fixture route or the staged default route.
     assert_eq!(std::env::var("MOSAIC_PRIVATE_XVFB").as_deref(),Ok("1"));
     let dir=PathBuf::from(std::env::var_os("MOSAIC_BATCH_DIR").expect("private batch directory")).canonicalize().unwrap();
     let bins=PathBuf::from(std::env::var_os("MOSAIC_PEER_BIN_DIR").expect("trusted binary directory")).canonicalize().unwrap();

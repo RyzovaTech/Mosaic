@@ -197,7 +197,8 @@ def launch(package,session,commit,recover_from=None,recover_checkpoint=None):
     finally:os.close(fd)
     print("MOSAIC_M13_LOCAL_LAUNCH_ADMITTED",flush=True)
     executable=str(package/"bin/host")
-    os.execve(executable,[executable,"--private-native-composition"],env)
+    # The installed application starts through its native default entry point.
+    os.execve(executable,[executable],env)
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="mode",required=True)
