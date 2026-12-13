@@ -23,6 +23,16 @@ build_or_stage() {
   chmod 700 "$destination"
 }
 build_or_stage host "$scratch/host"
+# Verify the actual Cargo default and staged binary before starting the GUI.
+cargo +1.100.0 metadata --no-deps --locked --format-version 1 | python3 -c 'import json,sys; p=next(x for x in json.load(sys.stdin)["packages"] if x["name"]=="mosaic"); assert p["default_run"]=="mosaic-native-composition"; assert any(t["name"]=="mosaic" and "bin" in t["kind"] for t in p["targets"])'
+"$scratch/host" --help | grep -F "default native creative workspace"
+set +e
+env -u MOSAIC_PRIVATE_XVFB -u MOSAIC_BATCH_DIR -u MOSAIC_PEER_BIN_DIR "$scratch/host" > "$scratch/default-refusal.log" 2>&1
+refusal=$?
+set -e
+test "$refusal" = 2
+grep -F "Mosaic native launch refused" "$scratch/default-refusal.log"
+echo MOSAIC_M13E_DEFAULT_ENTRY_REFUSAL_PASS
 export MOSAIC_PRIVATE_XVFB=1 WGPU_BACKEND=vulkan
 timeout 120s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/preflight" --chooser-only 2>&1 | tee "$scratch/preflight.log"
 grep -Fx MOSAIC_R12_NATIVE_CHOOSER_PREFLIGHT_PASS "$scratch/preflight.log"
@@ -181,6 +191,8 @@ for engine in filmcraft effectcraft; do
 done
 grep -Fx "MOSAIC_M13B_INSTALLED_CATALOG_CLOSE_PASS lightcraft" "$scratch/qa-install.log"
 grep -Fx MOSAIC_M13_LOCAL_LAUNCH_ADMITTED "$scratch/qa-session/host.log"
+grep -Fx "MOSAIC_M13E_NATIVE_ENTRY default-installed" "$scratch/qa-session/host.log"
+echo MOSAIC_M13E_DEFAULT_INSTALLED_NATIVE_PASS
 echo MOSAIC_M13_INTERNAL_INSTALL_GATE_PASS
 # Separate actual host crash and fresh installed restart. The old session
 # is never relaunched; the operator explicitly admits its saved checkpoint.

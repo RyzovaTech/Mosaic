@@ -1,6 +1,6 @@
 # M.13 first batch — internal native installation and lifecycle
 
-This is a local **synthetic QA-only** Linux x86-64 staging/launch path, not a public beta, system installer or production user-file editor. The earlier default worker application remains unchanged. The original seven editor source trees and lockfiles remain exact. M11 distribution is blocked; do not distribute staged files, publish archives or assume rights cleared. Astra's M12 admission report identified a missing authorized GUI environment, not a product defect. No Dot environment is provisioned here.
+This is a local **synthetic QA-only** Linux x86-64 staging/launch path, not a public beta, system installer or production user-file editor. The earlier worker application remains available as an explicit legacy binary; M13E changes the default native entry while retaining the synthetic-only boundary. The original seven editor source trees and lockfiles remain exact. M11 distribution is blocked; do not distribute staged files, publish archives or assume rights cleared. Astra's M12 admission report identified a missing authorized GUI environment, not a product defect. No Dot environment is provisioned here.
 
 ## Local developer staging
 
@@ -163,3 +163,7 @@ Photo native draft publication now has a distinct durable draft.ready receipt, t
 ## M13D.7.2 — remaining native draft restart (candidate)
 
 Typed durable receipts now cover Film, Vector, Effects, Design, PDF and Light's snapshot+journal pair. Explicit same-revision stopped sibling session admission copies only bounded typed files, never old IPC or locks. Light starts a distinct catalog from the home recovery action. Separate installed full-host process group loss and restart tests verify native content (Film timeline marker; other native evidence) and original source retention. No automatic discovery, arbitrary linked assets, uncommitted catalog gestures or production recovery claim. Existing Photo restart and all earlier gates retained. Fresh CI required.
+
+## M13E.1 — default native application entry (candidate)
+
+Cargo default-run now selects the existing original native composition host. The staged integrity-checked launcher executes the host without the private fixture CLI flag, while explicit fixture invocations remain compatible and the legacy worker shell is available with `cargo run -p mosaic --bin mosaic`. An unprepared default invocation fails closed with an actionable message; help requires no GUI. Existing isolated Linux/X11, trusted binary and synthetic session requirements remain. The full installed native suite now traverses the new default entry, with additional checks for Cargo default identity, no-context refusal and installed default admission. This is entry-point migration, not production desktop readiness; normal window-manager integration, unrestricted user files, clipboard/IME, distribution clearance and independent beta qualification remain outstanding. Fresh CI required.

@@ -2,7 +2,7 @@
 
 Seven creative engines. One creative space. Experimental, desktop-first workspace by Ryzova, with gratitude to the independent ArtCraft creators.
 
-**Status:** verified experimental Linux/X11 native integration fixtures, not a shipping creative editor. Seven exact original source trees are vendored; all seven original native editor surfaces have been exercised in a private test host. The default `cargo run -p mosaic` application is still the earlier shell prototype, not the verified native integration host. Do not use either for real work. No public installer or production release is declared.
+**Status:** verified experimental Linux/X11 native integration fixtures, not a shipping creative editor. Seven exact original source trees are vendored; all seven original native editor surfaces have been exercised in a private test host. The Cargo default now selects the native-composition host; the staged private launcher starts that host through its default entry. Unstaged launch refuses rather than opening the legacy shell or starting an unrestricted editor. The older worker prototype remains available explicitly with `cargo run -p mosaic --bin mosaic`. Do not use either for real work. No public installer or production release is declared.
 
 ## What has been verified
 
@@ -10,8 +10,9 @@ Seven creative engines. One creative space. Experimental, desktop-first workspac
 - Saved Universal Project package, Photo-to-Film Live Linking, Link Navigator and project Shelf/Command Palette.
 - Photo/Film native split layout, saved PNG outputs, copy-only checkpoints, resource policy and dirty-state retention.
 - Accelerated eight-artifact CI with full native regression gates.
+- Private native saved recovery, explicit draft protection, bounded opt-in capture and explicit same-revision host-restart recovery for all seven engines (Light uses catalog journals).
 
-See [internal native preview staging](docs/m13-native-installation.md), [release architecture](docs/m10-release-architecture.md) and [independent QA handoff](docs/m10-independent-qa.md). These features are private integration evidence, not a claim of all-engine production support. Real file dialogs, clipboard/IME, production host migration, broader linking/export/import, persistent recovery and platform installers remain work in progress.
+See [internal native preview staging](docs/m13-native-installation.md), [release architecture](docs/m10-release-architecture.md) and [independent QA handoff](docs/m10-independent-qa.md). These features are private integration evidence, not a claim of all-engine production support. Unrestricted real-file dialogs, clipboard/IME, production host migration, broader linking/export/import, production recovery and platform installers remain work in progress.
 
 ## Source checkout and developer verification
 
@@ -26,7 +27,7 @@ The root Cargo workspace excludes the seven independent vendored workspaces. No 
 ## Layout
 
 - `crates/mosaic-core`: workspace, project, linking, output and resource models.
-- `apps/mosaic`: earlier default shell and separate private native-composition binary.
+- `apps/mosaic`: default private native-composition entry and explicit legacy worker shell.
 - `apps/{photocraft,vectorcraft,filmcraft,effectcraft,lightcraft,designcraft,pdfcraft}`: exact independent upstream source trees.
 - `integration/native-composition`: private native fixture adapters and acceptance driver.
 - [Current machine-readable upstream pins](docs/upstream-pins.json) and [original source provenance](docs/upstream-sources.md).
