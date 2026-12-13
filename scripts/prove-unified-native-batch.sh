@@ -234,3 +234,11 @@ for engine in photocraft filmcraft vectorcraft effectcraft designcraft pdfcraft 
   timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-auto-$engine" --qa-package "$scratch/qa-install" --qa-commit "$commit" "${mode[@]}" --auto-draft 2>&1 | tee "$scratch/qa-auto-$engine.log"
   grep -Fx "MOSAIC_M13D_AUTO_DRAFT_PASS $engine" "$scratch/qa-auto-$engine.log"
 done
+
+# D.7.1: actual dirty host + editor process group loss and new installed session.
+mkdir -m 700 "$scratch/qa-host-draft-crash" "$scratch/qa-host-draft-restart"
+timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-host-draft-crash" --qa-package "$scratch/qa-install" --qa-commit "$commit" --host-crash-source --host-crash-draft 2>&1 | tee "$scratch/qa-host-draft-crash.log"
+grep -Fx MOSAIC_M13D_ACTUAL_DIRTY_HOST_CRASH_PASS "$scratch/qa-host-draft-crash.log"
+timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" /usr/bin/python3 "$root/integration/native-composition/batch-driver.py" "$scratch/host" "$scratch/bins" "$scratch/qa-host-draft-restart" --qa-package "$scratch/qa-install" --qa-commit "$commit" --host-crash-recover "$scratch/qa-host-draft-crash" --host-crash-draft 2>&1 | tee "$scratch/qa-host-draft-restart.log"
+grep -Fx MOSAIC_M13D_RESTART_DRAFT_ADMITTED "$scratch/qa-host-draft-restart/host.log"
+grep -Fx MOSAIC_M13D_HOST_RESTART_DRAFT_PASS "$scratch/qa-host-draft-restart.log"

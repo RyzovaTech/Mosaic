@@ -33,8 +33,10 @@ def main():
     parser.add_argument("--photo-draft",action="store_true")
     parser.add_argument("--film-recovery",action="store_true")
     parser.add_argument("--host-crash-source",action="store_true")
+    parser.add_argument("--host-crash-draft",action="store_true")
     parser.add_argument("--host-crash-recover",type=pathlib.Path)
     args=parser.parse_args()
+    require(not args.host_crash_draft or args.host_crash_source or args.host_crash_recover,"host draft mode requires crash source or recovery")
     require(not args.auto_draft or args.photo_draft or args.draft_recovery,"automatic mode requires draft recovery")
     require(not args.draft_recovery or (args.film_recovery or args.remaining_recovery in ("designcraft","pdfcraft","vectorcraft","effectcraft","lightcraft")),"draft mode requires supported recovery mode")
     require(sum((args.host_crash_source,bool(args.host_crash_recover),args.film_recovery,bool(args.remaining_recovery),args.photo_draft))<=1,"conflicting recovery modes")
@@ -59,9 +61,16 @@ def main():
         command=["/usr/bin/python3",str(package/"launch.py"),"launch","--package",str(package),"--session",str(base),"--commit",args.qa_commit,"--acknowledge-internal"]
         if args.host_crash_recover:
             old=args.host_crash_recover.resolve(strict=True)
-            record=(old/"ui-checkpoint-status").read_text().split()
-            require(len(record)==2 and record[0]=="saved","source checkpoint acknowledged")
-            relative=pathlib.Path(record[1])
+            if args.host_crash_draft:
+                candidates=list(old.glob("qa-photo-draft-*/draft.ready"))
+                require(len(candidates)==1,"explicit single source draft receipt")
+                receipt=candidates[0].read_text().split()
+                require(len(receipt)==4 and receipt[:2]==["MOSAIC_PHOTO_DRAFT","1"],"draft receipt kind")
+                relative=pathlib.Path(candidates[0].parent.name)/receipt[2]
+            else:
+                record=(old/"ui-checkpoint-status").read_text().split()
+                require(len(record)==2 and record[0]=="saved","source checkpoint acknowledged")
+                relative=pathlib.Path(record[1])
             require(len(relative.parts)==2,"source checkpoint identity")
             checkpoint=old/relative
             checkpoint_bytes=checkpoint.read_bytes()
@@ -526,25 +535,44 @@ def main():
             require(status()==("home",{}),"fresh crash source host")
             open_editor("photocraft")
             require(ask("edit")[-2:]==["1","1"],"actual source native edit")
-            click("ui_file_save");click("ui_file_confirm")
-            wait(lambda:read("ui-file-status")=="saved\n","source native save")
-            record=read("ui-checkpoint-status").split()
-            require(len(record)==2 and record[0]=="saved","source checkpoint acknowledged")
-            checkpoint=base/record[1];payload=checkpoint.read_bytes()
-            original=base/"photocraft/live-save.pcraft"
-            require(original.read_bytes()==payload and (checkpoint.parent/"checkpoint.ready").is_file(),"durable source checkpoint and receipt")
-            require(proc.poll() is None and ask("state")[-2]=="0","live host and saved native peer")
+            if args.host_crash_draft:
+                (base/"qa-lifecycle-fixture").write_text("private host draft recovery\n")
+                require(ask("recovery_evidence")[0]=="recovery_observed","actual unsaved native source pixels")
+                ticket=(base/"photocraft/recovery-evidence").read_text().strip()
+                require(ticket.isdecimal(),"native evidence ticket")
+                source_pixels=(base/"photocraft"/("recovery-evidence-"+ticket+".bin")).read_bytes()
+                (base/"qa-host-draft-pixels.bin").write_bytes(source_pixels)
+                click("ui_photo_draft")
+                wait(lambda:read("ui-draft-status")=="protected\n","source unsaved draft confirmed")
+                receipts=list(base.glob("qa-photo-draft-*/draft.ready"))
+                require(len(receipts)==1,"one durable draft receipt")
+                name=receipts[0].read_text().split()[2]
+                checkpoint=receipts[0].parent/name
+                original=base/"photocraft"/name
+                require(not (base/"photocraft/live-save.pcraft").exists(),"no normal save")
+                require(ask("state")[-2]=="1","actual unsaved state before host crash")
+            else:
+                click("ui_file_save");click("ui_file_confirm")
+                wait(lambda:read("ui-file-status")=="saved\n","source native save")
+                record=read("ui-checkpoint-status").split()
+                require(len(record)==2 and record[0]=="saved","source checkpoint acknowledged")
+                checkpoint=base/record[1]
+                original=base/"photocraft/live-save.pcraft"
+                require((checkpoint.parent/"checkpoint.ready").is_file(),"durable source receipt")
+            payload=checkpoint.read_bytes()
+            require(original.read_bytes()==payload and original.stat().st_ino!=checkpoint.stat().st_ino,"independent durable source")
+            require(proc.poll() is None and ask("state")[-2]==("1" if args.host_crash_draft else "0"),"live host and expected native dirty state")
             # Kill the actual installed host and its isolated peer group.
             # No clean exit is inferred from forced termination.
             os.killpg(proc.pid,signal.SIGKILL)
             require(proc.wait(timeout=15)==-signal.SIGKILL,"actual host process crash")
             require(not (base/"exit").exists() and not (base/"photocraft/exit").exists(),"no false clean acknowledgment")
             require(original.read_bytes()==payload and checkpoint.read_bytes()==payload,"crash preserves both saved files")
-            print("MOSAIC_M13D_ACTUAL_HOST_CRASH_PASS",flush=True)
+            print("MOSAIC_M13D_ACTUAL_DIRTY_HOST_CRASH_PASS" if args.host_crash_draft else "MOSAIC_M13D_ACTUAL_HOST_CRASH_PASS",flush=True)
             return
         if args.host_crash_recover:
             require(status()==("home",{}) and read("ui-recovery-status")=="available\n","fresh host admits explicit saved checkpoint without opening editor")
-            require((base/"qa-photo-restart/recovery.pcraft").read_bytes()==checkpoint_bytes,"launcher copy exact bytes")
+            require((base/("qa-photo-draft-restart" if args.host_crash_draft else "qa-photo-restart")/"recovery.pcraft").read_bytes()==checkpoint_bytes,"launcher copy exact bytes")
             open_editor("photocraft")
             require(ask("edit")[-2:]==["1","1"],"fresh native fixture edit")
             require(ask("probe")[0]=="redo","known native baseline pixels")
@@ -559,11 +587,17 @@ def main():
             click("ui_file_open");click("ui_file_choice_recovered.pcraft");click("ui_file_confirm")
             wait(lambda:read("ui-file-status")=="opened\n","actual native reopen after host restart")
             require(ask("probe")[0]=="redo" and ask("state")[-2]=="0","native recovered baseline pixels")
+            if args.host_crash_draft:
+                (base/"qa-lifecycle-fixture").write_text("private host draft recovery\n")
+                require(ask("recovery_evidence")[0]=="recovery_observed","native reopened draft pixels")
+                ticket=(base/"photocraft/recovery-evidence").read_text().strip()
+                require(ticket.isdecimal(),"native recovered evidence ticket")
+                require((base/"photocraft"/("recovery-evidence-"+ticket+".bin")).read_bytes()==(old/"qa-host-draft-pixels.bin").read_bytes(),"exact native source pixels after full host loss")
             click("ui_close_document");wait(lambda:read("ui-document-close-status")=="closed\n","recovered document close")
             click("ui_close_workspace");wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","recovered peer close")
             click("ui_exit_preview",terminal=True)
             require(checkpoint.read_bytes()==checkpoint_bytes and recovered.read_bytes()==checkpoint_bytes and not (old/"exit").exists(),"old source unchanged after new host exit")
-            print("MOSAIC_M13D_HOST_RESTART_RECOVERY_PASS",flush=True)
+            print("MOSAIC_M13D_HOST_RESTART_DRAFT_PASS" if args.host_crash_draft else "MOSAIC_M13D_HOST_RESTART_RECOVERY_PASS",flush=True)
             return
         if args.qa_package:
             require(status()==("home",{}),"installed preview starts empty")

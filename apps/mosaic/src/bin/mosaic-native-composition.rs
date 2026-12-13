@@ -143,8 +143,9 @@ impl Host{
         }
         // Only the installed launcher may explicitly admit a copied saved
         // checkpoint into a fresh synthetic session. Never resume old IPC.
-        let photo_recovery=if dir.join("qa-preview").is_file()&&std::env::var("MOSAIC_QA_RESTART_RECOVERY").as_deref()==Ok("1"){
-            let source=dir.join("qa-photo-restart/recovery.pcraft");
+        let restart_kind=std::env::var("MOSAIC_QA_RESTART_RECOVERY").ok();
+        let photo_recovery=if dir.join("qa-preview").is_file()&&matches!(restart_kind.as_deref(),Some("1"|"photo-draft")){
+            let source=dir.join(if restart_kind.as_deref()==Some("photo-draft"){"qa-photo-draft-restart/recovery.pcraft"}else{"qa-photo-restart/recovery.pcraft"});
             if fs::symlink_metadata(&source).is_ok_and(|m|m.is_file()&&m.len()>0&&m.len()<=128*1024*1024){
                 publish_observation(&dir,"ui-recovery-status","available\n");
                 Some((0,source))
@@ -620,6 +621,15 @@ impl Host{
                                 let copy=if pending.w==Workspace::Light{
                                     copy_preview_catalog_journal(&p.dir.join(&name),&folder,128*1024*1024)?
                                 }else{copy_preview_native(pending.w,&p.dir,&folder,&name,&name,128*1024*1024)?};
+                                // Photo draft restart is admitted only with a distinct durable receipt.
+                                if pending.w==Workspace::Photo{
+                                    use std::io::Write;
+                                    let mut options=fs::OpenOptions::new();options.write(true).create_new(true);
+                                    #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;options.mode(0o600);}
+                                    let mut receipt=options.open(folder.join("draft.ready"))?;
+                                    writeln!(receipt,"MOSAIC_PHOTO_DRAFT 1 {name} {}",fs::metadata(&copy)?.len())?;
+                                    receipt.sync_all()?;
+                                }
                                 fs::File::open(&folder)?.sync_all()?;
                                 fs::File::open(&self.dir)?.sync_all()?;
                                 Ok(copy)
@@ -1074,7 +1084,7 @@ impl eframe::App for Host{
                                 if self.peers.iter().any(|p|p.w==w&&p.attempt.generation>*generation){
                                     let r=ui.add_enabled(self.file_picker.is_none()&&!self.import_picker,
                                         egui::Button::new(if source.parent().and_then(Path::file_name).and_then(|v|v.to_str()).is_some_and(|v|v.starts_with("qa-photo-draft-")){
-                                            format!("Copy protected draft (attempt {generation})")
+                                            if *generation==0{"Copy protected draft from previous session".into()}else{format!("Copy protected draft (attempt {generation})")}
                                         }else if *generation==0{"Copy saved recovery from previous session".into()}else{format!("Copy saved recovery (attempt {generation})")}));
                                     record(&mut layout,"ui_recover_photo",&r,ppp);
                                     if r.clicked(){recover_photo=true;}
