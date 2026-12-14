@@ -285,3 +285,13 @@ timeout 240s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" bash -c '
   /usr/bin/python3 "$1/integration/native-composition/batch-driver.py" "$2/host" "$2/bins" "$4" --qa-package "$2/qa-install" --qa-commit "$3" --managed-x11 --clipboard-text
 ' _ "$root" "$scratch" "$commit" "$scratch/qa-clipboard-text" 2>&1 | tee "$scratch/qa-clipboard-text.log"
 grep -Fx MOSAIC_M13E_CLIPBOARD_KEYBOARD_PASS "$scratch/qa-clipboard-text.log"
+
+# E.3.2: native Design original canvas clipboard and crash recovery.
+mkdir -m 700 "$scratch/qa-native-editor-clipboard"
+timeout 300s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" bash -c '
+  openbox --sm-disable > "$4/openbox.log" 2>&1 &
+  wm=$!
+  trap "kill $wm 2>/dev/null || true" EXIT
+  /usr/bin/python3 "$1/integration/native-composition/batch-driver.py" "$2/host" "$2/bins" "$4" --qa-package "$2/qa-install" --qa-commit "$3" --managed-x11 --native-editor-clipboard
+' _ "$root" "$scratch" "$commit" "$scratch/qa-native-editor-clipboard" 2>&1 | tee "$scratch/qa-native-editor-clipboard.log"
+grep -Fx MOSAIC_M13E_NATIVE_DESIGN_CLIPBOARD_PASS "$scratch/qa-native-editor-clipboard.log"
