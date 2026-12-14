@@ -29,6 +29,7 @@ def main():
     parser.add_argument("--qa-commit")
     parser.add_argument("--managed-x11",action="store_true")
     parser.add_argument("--clipboard-text",action="store_true")
+    parser.add_argument("--native-editor-clipboard",action="store_true")
     parser.add_argument("--remaining-recovery",choices=("vectorcraft","effectcraft","designcraft","pdfcraft","lightcraft"))
     parser.add_argument("--draft-recovery",action="store_true")
     parser.add_argument("--auto-draft",action="store_true")
@@ -39,7 +40,8 @@ def main():
     parser.add_argument("--host-draft-engine",choices=("filmcraft","vectorcraft","effectcraft","designcraft","pdfcraft","lightcraft"))
     parser.add_argument("--host-crash-recover",type=pathlib.Path)
     args=parser.parse_args()
-    require(not args.clipboard_text or args.managed_x11,"clipboard text test requires managed installed preview")
+    require(not (args.clipboard_text or args.native_editor_clipboard) or args.managed_x11,"clipboard test requires managed installed preview")
+    require(not (args.clipboard_text and args.native_editor_clipboard),"separate clipboard qualification modes")
     require(not args.managed_x11 or (args.qa_package and not (args.host_crash_source or args.host_crash_recover or args.photo_draft or args.film_recovery or args.remaining_recovery)),"managed X11 requires dedicated installed preview")
     require(not args.host_draft_engine or args.host_crash_draft,"native engine requires host draft mode")
     require(not args.host_crash_draft or args.host_crash_source or args.host_crash_recover,"host draft mode requires crash source or recovery")
@@ -338,6 +340,74 @@ def main():
             wait(lambda:host.query_tree().parent.id!=root.id,"window manager reparented host")
             subprocess.run(["xdotool","windowactivate","--sync",str(host.id)],check=True,timeout=10)
             topology("home")
+            if args.native_editor_clipboard:
+                import json
+                (base/"qa-lifecycle-fixture").write_text("private synthetic native clipboard proof\n")
+                def evidence(folder):
+                    require(ask("recovery_evidence")[0]=="recovery_observed","native Design document observation")
+                    ticket=(folder/"recovery-evidence").read_text().strip()
+                    require(ticket.isdecimal(),"native evidence sequence")
+                    return json.loads((folder/("recovery-evidence-"+ticket+".bin")).read_bytes())
+                def seed(value):
+                    subprocess.run(["xclip","-selection","clipboard","-in"],input=value.encode(),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=10)
+                    require(subprocess.check_output(["xclip","-selection","clipboard","-out"],timeout=10)==value.encode(),"independent X11 clipboard")
+                def paste(value):
+                    topology("designcraft")
+                    seed(value)
+                    subprocess.run(["xdotool","key","--clearmodifiers","ctrl+v"],check=True,timeout=10)
+                def stories(folder,expected):
+                    return sorted(v["preview"] for v in evidence(folder))==sorted(expected)
+                open_editor("designcraft")
+                source=base/"designcraft"
+                require(evidence(source)==[],"fresh Design has no native stories")
+                text="Mosaic native clipboard \u03a9 \u0dc3"
+                paste(text)
+                wait(lambda:stories(source,[text]),"actual native Design story from OS paste",seconds=30)
+                require(ask("state")[-2]=="1","native document dirty after paste")
+                before=evidence(source)
+                # Exercise actual focus transition while clipboard is owned externally.
+                open_editor("photocraft")
+                require(ask("edit")[-2:]==["1","1"],"separate dirty Photo")
+                second="Mosaic second native story \u00e9"
+                seed(second)
+                select("designcraft")
+                require(evidence(source)==before,"no paste or mutation on workspace activation")
+                paste(second)
+                wait(lambda:stories(source,[text,second]),"second actual native story",seconds=30)
+                final=evidence(source)
+                require(ask("state")[-2]=="1","clipboard content remains unsaved")
+                protect_draft()
+                copies=list(base.glob("qa-designcraft-draft-*/*.designcraft"))
+                require(len(copies)==1,"one confirmed clipboard draft")
+                cp=copies[0];payload=cp.read_bytes()
+                require(payload and evidence(source)==final,"native draft preserves actual clipboard stories")
+                require(ask("crash")==["lost"],"actual dirty Design peer loss")
+                wait(lambda:layout_position("retry") is not None,"Design retry")
+                click("retry")
+                wait(lambda:status()[1].get("designcraft",(0,0,0))[2]==1,"fresh Design peer",seconds=110)
+                fresh=base/"designcraft-2"
+                require(evidence(fresh)==[],"fresh Design has no implicit old content")
+                click("ui_recover_other");wait(lambda:read("ui-designcraft-recovery-status")=="copied\n","explicit recovered native Design draft")
+                recovered=fresh/"recovered.designcraft"
+                require(recovered.read_bytes()==payload,"exact recovered draft bytes")
+                # Use the existing native fixture save path for the independent
+                # current document before opening the recovered copy.
+                require(ask("m1_edit")[0]=="m1_edited","separate fresh Design edit")
+                require(ask("m1_save")[0]=="m1_saved" and ask("state")[-2]=="0","separate native Design save")
+                click("ui_file_open");click("ui_file_choice_recovered.designcraft");click("ui_file_confirm")
+                wait(lambda:read("ui-file-status")=="opened\n","actual recovered native Design reopen")
+                require(evidence(fresh)==final and ask("state")[-2]=="0","exact original native stories recovered")
+                click("ui_close_document");wait(lambda:read("ui-document-close-status")=="closed\n","Design close")
+                click("ui_close_workspace");wait(lambda:"designcraft" not in status()[1] and read("ui-close-status")=="closed\n","Design workspace closed")
+                if status()[0]!="photocraft":select("photocraft")
+                require(ask("state")[-2]=="1" and ask("probe")[0]=="redo","Photo edit retained")
+                click("ui_file_save");click("ui_file_confirm");wait(lambda:read("ui-file-status")=="saved\n","native Photo save")
+                click("ui_close_document");wait(lambda:read("ui-document-close-status")=="closed\n","Photo close")
+                click("ui_close_workspace");wait(lambda:status()==("home",{}) and read("ui-close-status")=="closed\n","Photo workspace closed")
+                click("ui_exit_preview",terminal=True)
+                require(cp.read_bytes()==payload and recovered.read_bytes()==payload,"recovery files retained")
+                print("MOSAIC_M13E_NATIVE_DESIGN_CLIPBOARD_PASS",flush=True)
+                return
             if args.clipboard_text:
                 open_editor("photocraft")
                 require(ask("edit")[-2:]==["1","1"],"actual dirty native Photo")
