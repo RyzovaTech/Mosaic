@@ -275,3 +275,13 @@ timeout 300s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" bash -c '
 ' _ "$root" "$scratch" "$commit" "$scratch/qa-managed-x11" 2>&1 | tee "$scratch/qa-managed-x11.log"
 grep -Fx MOSAIC_M13E_MANAGED_X11_ADMITTED "$scratch/qa-managed-x11/host.log"
 grep -Fx MOSAIC_M13E_MANAGED_X11_NATIVE_PASS "$scratch/qa-managed-x11.log"
+
+# E.3.1: actual X11 clipboard and keyboard filename, separate managed session.
+mkdir -m 700 "$scratch/qa-clipboard-text"
+timeout 240s xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" bash -c '
+  openbox --sm-disable > "$4/openbox.log" 2>&1 &
+  wm=$!
+  trap "kill $wm 2>/dev/null || true" EXIT
+  /usr/bin/python3 "$1/integration/native-composition/batch-driver.py" "$2/host" "$2/bins" "$4" --qa-package "$2/qa-install" --qa-commit "$3" --managed-x11 --clipboard-text
+' _ "$root" "$scratch" "$commit" "$scratch/qa-clipboard-text" 2>&1 | tee "$scratch/qa-clipboard-text.log"
+grep -Fx MOSAIC_M13E_CLIPBOARD_KEYBOARD_PASS "$scratch/qa-clipboard-text.log"
